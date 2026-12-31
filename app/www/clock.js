@@ -391,6 +391,9 @@ function illegalMoveTexts(alarm) {
     check: "The king is in check, and this move doesn't stop it.",
     pin: 'That leaves your own king in check.',
     castle: "Castling isn't allowed here.",
+    'castle-check': "The king is in check, so castling isn't allowed.",
+    'castle-path': "Castling isn't allowed here, because the king would move through or into check.",
+    'castle-moved': "Castling isn't allowed any more, because the king or this rook has already moved.",
   };
   return {
     title: 'Illegal move',

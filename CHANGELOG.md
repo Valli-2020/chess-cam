@@ -6,6 +6,10 @@
 - An empty board no longer passes as the starting position, even with a strong reflection on it. The app says that the pieces are missing and goes on once they are set up.
 - The picture of the empty board is no longer refused with "There still seem to be pieces on the board." It does not matter any more whether you take the pieces off before or after tapping "More precise".
 - If the phone or the board was moved before that picture, the app now says so.
+- Moves are recognized much more reliably if a lamp is reflected on the board. The outlines of the pieces could be far too long, so that Nf3 was read as f3, and the app claimed that this is not the starting position.
+- Castling that the rules forbid, for example while the king is in check, raises an alarm with the reason. Until now it was silently read as a move of the king by one square.
+- Switching between the lenses of the phone: the app tries again if the camera is still in use, goes back to the earlier lens if the other one does not open, and offers another try on the second device. The brightness is kept, and the picture no longer jumps.
+- Closing the camera panel after switching lenses during a game reliably brings back the earlier lens and alignment.
 
 ## 5.1 (2026-12-31)
 

@@ -2,8 +2,8 @@
 # Runs all tests one after another and exits with status 1 if one of them failed.
 # Run "bash setup.sh" in the main folder once before.
 #
-#   all.sh           everything, about 9 minutes
-#   all.sh --quick   only the fast browser tests, about 3 minutes
+#   all.sh           everything, about 12 minutes
+#   all.sh --quick   only the fast browser tests, about 5 minutes
 #
 # Tests that need private photos or three.js skip themselves if these are missing.
 set -u
@@ -69,6 +69,8 @@ if ! $QUICK; then
   run "Recognition: random games composed from photos (228 moves)" recognition_test bash composed.sh
   run "Recognition: illegal moves" recognition_test bash illegal.sh
 
+  run "Recognition: castling, allowed and forbidden" recognition_test node castling.js
+
   if [ -d three ]; then
     python3 -m http.server "$STATIC_PORT" --bind 127.0.0.1 --directory .. >/dev/null 2>&1 &
     helpers+=($!)
@@ -80,6 +82,7 @@ if ! $QUICK; then
 fi
 
 run "Browser: empty board" browser_test test_empty_board.py
+run "Browser: switching lenses" browser_test test_lens_switch.py
 run "Browser: illegal moves" browser_test test_illegal_moves.py
 run "Browser: game against the bot" browser_test test_bot_game.py
 run "Browser: past games and pairing" browser_test test_past_games.py

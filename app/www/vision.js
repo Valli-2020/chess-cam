@@ -99,6 +99,13 @@
   // the outlines missing the pieces. Taking all pieces off moved the test board by 0.09.
   const SHIFT_LIMIT = 0.3;
 
+  // A reflection on the board can mislead the estimate of the viewing angle, the pieces then seem to lean far too
+  // much. The sign: other angles separate the brightness of white and black pieces much better. Measured: at least
+  // 0.96 of the best separation normally, 0.55 with a reflection. Below SEPARATION_LIMIT it takes part in the
+  // decision with the weight SEPARATION.
+  const SEPARATION_LIMIT = 0.85;
+  const SEPARATION = 0.5;
+
   // Value in Vision.since: the background at this pixel has never been seen
   const UNKNOWN = 65535;
 
@@ -569,7 +576,8 @@
     calibrate(img, corners, fen = START, quick) {
       const sorted = sortCorners(corners);
       const board = boardOf(fen);
-      let best = null;
+      let best = null; // lowest cost
+      let clearest = null; // lowest cost if the separation of both sides counts as well
       const test = (rot, f, hs) => {
         const geo = this.geometry(sorted, rot, f, hs);
         if (!geo || geo.cam[2] <= 0) {
@@ -594,9 +602,15 @@
           geo.skew * 4 +
           (brightness(3) < brightness(4) ? 5 : 0) +
           (brightness(1) < brightness(2) ? 5 : 0);
-        const r = { cost, g, S, labels, rot, f, hs };
+        // With wrong outlines the colors of the pieces mix with those of the squares, so both sides look alike
+        const separation = Math.max(1, (brightness(3) - brightness(4)) / 3);
+        const rating = cost - SEPARATION * Math.log(separation);
+        const r = { cost, rating, separation, g, S, labels, rot, f, hs };
         if (!best || cost < best.cost) {
           best = r;
+        }
+        if (!clearest || rating < clearest.rating) {
+          clearest = r;
         }
         return r;
       };
@@ -618,11 +632,15 @@
           test(rot, f, hs);
         }
       }
-      const { f, hs } = best;
+      const misled = best.separation < SEPARATION_LIMIT * clearest.separation;
+      const { f, hs } = misled ? clearest : best;
       for (const df of [0.95, 1, 1.05]) {
         for (const dh of [-0.12, 0, 0.12]) {
           test(rot, f * df, hs + dh);
         }
+      }
+      if (misled) {
+        best = clearest;
       }
       const S = best.S;
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
@@ -1770,7 +1788,10 @@
          why               only for kind 'illegal':
                              'color'  a piece of the player who was not to move
                              'own'    the target square is occupied by an own piece
-                             'castle' castling is not allowed here
+                             'castle-check' castling while the king is in check
+                             'castle-path'  castling through or into check
+                             'castle-moved' castling although the king or the rook has moved before
+                             'castle' castling is not allowed for another reason
                              'check'  the king is in check and the move does not help
                              'pin'    the own king would be in check after the move
                              'move'   the piece cannot move like that */
@@ -1836,6 +1857,21 @@
           }
         }
       }
+      for (const parts of this.forbiddenCastling(before, legalMoves)) {
+        const [[from, to]] = parts;
+        const cleared = before.slice();
+        const board = before.slice();
+        const placements = hyp.placements.slice();
+        for (const [a, b] of parts) {
+          cleared[a] = board[a] = null;
+          board[b] = before[a];
+          placements[b] = 0;
+        }
+        const goneScore = this.quick({ hyp, board: cleared, placements: hyp.placements }, evidence);
+        const c = { hyp, board, placements, parts, from, to, goneScore, move: {} };
+        c.score = this.quick(c, evidence);
+        list.push(c);
+      }
       list.sort((a, b) => b.score - a.score);
       let top = null;
       for (const c of list.slice(0, 6)) {
@@ -1856,10 +1892,12 @@
       const ownTarget = before[to] && isWhite(before[to]) === isWhite(piece);
       // The illegal move must be clearly better, and both the old and the new square must support it.
       // Moving a piece of the other player is less likely and needs a larger gap.
+      // A legal move of the king or the rook explains a part of castling, so its score is always high as well.
       const gap = mine ? 1 : 2;
+      const ratio = top.parts.length > 1 ? 1 : 1.35;
       if (
         ownTarget ||
-        !(score > best + gap && score > 1.35 * best && goneScore > 0.3 && add > 0.3 && score > 1)
+        !(score > best + gap && score > ratio * best && goneScore > 0.3 && add > 0.3 && score > 1)
       ) {
         return { kind: best < -0.3 && score < 1 ? 'none' : null, ...result };
       }
@@ -1869,11 +1907,45 @@
       } else if (ownTarget) {
         result.why = 'own';
       } else if (piece.toLowerCase() === 'k' && (from === 4 || from === 60) && Math.abs(to - from) === 2) {
-        result.why = 'castle';
+        const right = (to > from ? 'k' : 'q')[white ? 'toUpperCase' : 'toLowerCase']();
+        if (chess.isCheck()) {
+          result.why = 'castle-check';
+        } else if (!hyp.fen.split(' ')[2].includes(right)) {
+          result.why = 'castle-moved';
+        } else {
+          result.why = top.parts.length > 1 ? 'castle-path' : 'castle';
+        }
       } else {
         result.why = this.reach(before, from, to) ? (chess.isCheck() ? 'check' : 'pin') : 'move';
       }
       return result;
+    }
+
+    /* Castling moves two pieces at once, so it has to be examined as a whole: a legal move of the king by one
+       square explains a part of it and would win otherwise. Returns the parts [king, rook] of every castling
+       that is possible on the board but not allowed, each as [from, to]. */
+    forbiddenCastling(board, legalMoves) {
+      const found = [];
+      for (const king of [4, 60]) {
+        for (const [rook, side] of [
+          [king + 3, 1],
+          [king - 4, -1],
+        ]) {
+          const between = board.slice(Math.min(king, rook) + 1, Math.max(king, rook));
+          if (
+            board[king] === (king === 4 ? 'K' : 'k') &&
+            board[rook] === (king === 4 ? 'R' : 'r') &&
+            between.every((piece) => !piece) &&
+            !legalMoves.has(squareName(king) + squareName(king + 2 * side))
+          ) {
+            found.push([
+              [king, king + 2 * side],
+              [rook, king + side],
+            ]);
+          }
+        }
+      }
+      return found;
     }
 
     /* Could the piece on square from move to square to if checks did not matter? Without castling and

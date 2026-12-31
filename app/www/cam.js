@@ -67,56 +67,94 @@ let act = null; // accepted alignment that recognizes the moves, same fields as 
 let beforeEdit = null; // what to restore if the player cancels a realignment
 let checkedImg = null; // latest image that was compared with the alignment during the check
 
-/* Opens the camera with the given device id, or the default rear camera, and starts looking for the board. */
-async function startCamera(id) {
+// Waiting times in ms before the next try if a camera is still in use. Many phones need a moment to release
+// one lens before they can open another one.
+const RETRY_DELAYS = [300, 700, 1200];
+
+/* Opens the camera with the given device id, or the default rear camera, and returns its stream. */
+async function openCamera(id) {
+  for (let i = 0; ; i++) {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }),
+          width: { ideal: 1920 },
+          height: { ideal: 1440 },
+        },
+      });
+    } catch (e) {
+      if (i >= RETRY_DELAYS.length || (e.name !== 'NotReadableError' && e.name !== 'AbortError')) {
+        throw e;
+      }
+      await sleep(RETRY_DELAYS[i]);
+    }
+  }
+}
+
+let cameraStart = Promise.resolve(); // finished once no camera is being opened, see startCamera()
+
+/* Opens the first camera that works, by device id (undefined: the default rear camera), and starts looking for
+   the board. Returns whether a camera is open. One start at a time, a second call waits for the first. */
+const startCamera = (...ids) => (cameraStart = cameraStart.then(() => openFirstCamera(ids)));
+
+async function openFirstCamera(ids) {
   mode = 'start';
   errorText = '';
-  ui();
-  try {
-    if (track) {
-      track.stop();
-    }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }),
-        width: { ideal: 1920 },
-        height: { ideal: 1440 },
-      },
-    });
-    v.srcObject = stream;
-    track = stream.getVideoTracks()[0];
-    await v.play();
-    while (!v.videoWidth) {
-      await sleep(50);
-    }
-    try {
-      capabilities = track.getCapabilities ? track.getCapabilities() : {};
-    } catch (e) {
-      capabilities = {};
-    }
-    advanced = {};
-    hw = 1;
-    try {
-      const rearCameras = (await navigator.mediaDevices.enumerateDevices()).filter(
-        (d) => d.kind === 'videoinput' && !/front/i.test(d.label),
-      );
-      lenses = rearCameras.map((d) => d.deviceId);
-      const current = track.getSettings().deviceId;
-      lens = Math.max(0, lenses.indexOf(current));
-    } catch (e) {
-      lenses = [];
-    }
-    initImageSize();
-    resetAlignment();
-  } catch (e) {
-    errorText =
-      e.name === 'NotAllowedError'
-        ? 'Please allow the app to use the camera in the Android settings.'
-        : 'The camera could not be opened (' + e.name + ').';
-    mode = 'err';
-  }
   push();
+  let error;
+  for (const id of ids.length ? ids : [undefined]) {
+    try {
+      if (track) {
+        track.stop();
+      }
+      v.srcObject = await openCamera(id);
+      track = v.srcObject.getVideoTracks()[0];
+      await v.play();
+      while (!v.videoWidth) {
+        await sleep(50);
+      }
+      await readCameraSettings();
+      initImageSize();
+      resetAlignment();
+      push();
+      return true;
+    } catch (e) {
+      error = e;
+    }
+  }
+  errorText =
+    error.name === 'NotAllowedError'
+      ? 'Please allow the app to use the camera in the Android settings.'
+      : 'The camera could not be opened (' + error.name + ').';
+  mode = 'err';
+  push();
+  return false;
+}
+
+/* Finds out what the open camera can do and which other rear cameras there are. */
+async function readCameraSettings() {
+  try {
+    capabilities = track.getCapabilities ? track.getCapabilities() : {};
+  } catch (e) {
+    capabilities = {};
+  }
+  const brightness = advanced.exposureCompensation;
+  advanced = {};
+  hw = 1;
+  if (brightness !== undefined && capabilities.exposureCompensation) {
+    await constrain({ exposureCompensation: brightness }); // set by the player, the light is still the same
+  }
+  try {
+    const rearCameras = (await navigator.mediaDevices.enumerateDevices()).filter(
+      (d) => d.kind === 'videoinput' && !/front/i.test(d.label),
+    );
+    lenses = rearCameras.map((d) => d.deviceId);
+    const current = track.getSettings().deviceId;
+    lens = Math.max(0, lenses.indexOf(current));
+  } catch (e) {
+    lenses = [];
+  }
 }
 
 /* Derives the size of the analyzed images from the video. */
@@ -131,6 +169,9 @@ function initImageSize() {
 
 // The phone was rotated: with another aspect ratio every alignment is worthless
 v.addEventListener('resize', () => {
+  if (mode === 'start') {
+    return; // another lens, its size is read once it is open
+  }
   if (W && Math.abs(v.videoWidth / v.videoHeight - W / H) > 0.02) {
     initImageSize();
     act = cand = beforeEdit = null;
@@ -373,6 +414,8 @@ const expectedFen = () => (game.on && !game.result ? game.fen : Vision.START);
 let searching = false; // true while searchBoard() waits for the worker
 let alignRun = 0; // counts alignment steps, a result that arrives with an old number is ignored
 
+const BOARD_EMPTY = 'The board looks empty. Set up the pieces, then it goes on by itself.';
+
 /* Changes the message on the second device, only if it is a new one */
 function showError(text) {
   if (errorText !== text) {
@@ -421,14 +464,16 @@ async function searchBoard() {
       JSON.stringify(usedView) === JSON.stringify(view)
     ) {
       if (r && r.empty) {
-        showError('The board looks empty. Set up the pieces, then it goes on by itself.');
+        showError(BOARD_EMPTY);
       } else if (r) {
         corners = r.corners.map((p) => toFull(p, w, h, usedView));
         zoomToBoard();
         auto = 'found';
         await calibrate(true);
       } else {
-        showError('');
+        if (errorText === BOARD_EMPTY) {
+          showError('');
+        }
         if (++searchTries === 2 && !userZoom && view.z > 1) {
           setView({ z: 1, cx: 0.5, cy: 0.5 });
           push();
@@ -736,6 +781,7 @@ function cameraState() {
     auto,
     corners: mode === 'align' ? corners : null,
     zmin: minZoom(),
+    lens,
     lenses: lenses.length,
     back: !!beforeEdit,
     info:
@@ -959,8 +1005,10 @@ const messageHandlers = {
     const saved = beforeEdit;
     beforeEdit = null;
     return enqueueTask(async () => {
-      if (saved.lens !== lens) {
-        await startCamera(lenses[saved.lens]);
+      await cameraStart;
+      if ((saved.lens !== lens || track.readyState !== 'live') && !(await startCamera(lenses[saved.lens]))) {
+        beforeEdit = saved; // the player can still go back once the camera works again
+        return push();
       }
       act = saved.act;
       await constrain({ ...saved.advanced, ...(capabilities.zoom ? { zoom: saved.hw } : {}) });
@@ -1027,11 +1075,22 @@ const messageHandlers = {
     pushSoon();
   },
 
-  /* Switch to the next rear camera */
-  lens() {
-    if (canTune() && lenses.length > 1) {
-      alignRun++;
-      return startCamera(lenses[(lens + 1) % lenses.length]);
+  /* Switch to the next rear camera. If it doesn't open, the one after it, and finally the current one again. */
+  async lens() {
+    if (!canTune() || lenses.length < 2) {
+      return;
+    }
+    alignRun++;
+    const before = lens;
+    const next = lenses.map((_, i) => lenses[(before + 1 + i) % lenses.length]);
+    if ((await startCamera(...next)) && lens === before && mode === 'align') {
+      showError('The other lens did not open.');
+    }
+  },
+  /* Another try after the camera could not be opened */
+  restart() {
+    if (mode === 'err') {
+      return startCamera(lenses[lens], undefined);
     }
   },
 
@@ -2168,7 +2227,7 @@ $('btns').onclick = (e) => {
   }
   const id = button.dataset.b;
   if (id === 'cam') {
-    startCamera();
+    messageHandlers.restart();
   }
   if (id === 'qr') {
     showQr = !showQr;

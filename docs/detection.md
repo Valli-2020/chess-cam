@@ -30,6 +30,7 @@ A move counts as certain if it is more than 1 point ahead of the next best expla
 | `ABS` | 0.2 | weight of the comparison with the complete position |
 | `SPR` | 0.8 | weight of the look of the piece |
 | `WIDE`, `NMAX` | 4, 120 | noise model |
+| `SEPARATION`, `SEPARATION_LIMIT` | 0.5, 0.85 | when and how much the brightness difference between both sides corrects the estimate of the viewing angle |
 | `PATTERN_LIMIT` | 0.55 | how much of the pattern of the squares may show where pieces should stand, above it the board is empty |
 | `MOVED_LIMIT`, `SHIFT_LIMIT` | 0.18, 0.3 | when the phone counts as moved before the picture of the empty board |
 
@@ -39,14 +40,15 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 
 | Test | Result |
 |---|---|
-| Real game on a phone, recorded with version 3.0 and replayed with the current code | 7 of 7 half-moves, all certain |
+| Three real games on a phone, replayed with the current code | 77 of 77 half-moves, 5 of them uncertain. One was forbidden castling, which raises the alarm |
 | Random games composed from photos of a real board, not used for tuning | 228 of 228 half-moves |
 | Two well-known games composed the same way, on three photos | 413 of 414 half-moves |
 | Illegal moves named exactly | 108 of 120 |
+| Allowed and forbidden castling | 36 of 36 |
 | "No piece moved" noticed | 24 of 24 |
-| False alarms on legal moves | 0 of 288 |
+| False alarms on legal moves | 0 of 516 |
 
-**What this means:** there is only **one** real game so far, with 7 half-moves. The other numbers come from pictures that were composed from photos of one board. A long real game with castling, many captures and changing light is still missing. Logs of such games are welcome.
+**What this means:** there are only three real games so far, all on the same board. Two of them had a strong reflection of a lamp in the middle of the board and led to a correction of the calibration, so they are not independent evidence. The other numbers come from pictures that were composed from photos of that board. Logs of games on other boards are welcome.
 
 ## Known limits
 

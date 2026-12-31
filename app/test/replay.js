@@ -4,7 +4,8 @@
 
    The folder is an unpacked log: log.jsonl plus the images 000.jpg (start position), 001.jpg, ... and
    optionally empty.jpg. The moves are in SAN, separated by spaces. If they are given, wrong results are
-   corrected before the next move, and the exit code is 1. VD: folder with another version of vision.js and find.js. */
+   corrected before the next move, and the exit code is 1. The moves the bot wanted are known, as in the app.
+   VD: folder with another version of vision.js and find.js. */
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -52,12 +53,16 @@ vision.begin(
 );
 console.log('Placement', vision.steps[0].beam[0].placements.join(''));
 
+const botMoves = {};
+for (const l of log.filter((entry) => entry.e === 'bot')) {
+  botMoves[l.ply] = l.san;
+}
 const count = log.filter((l) => l.e === 'move').reduce((max, l) => Math.max(max, l.ply), 0);
 let correct = 0;
 for (let ply = 1; ply <= count; ply++) {
   const img = readImage(String(ply).padStart(3, '0') + '.jpg');
   const started = Date.now();
-  const result = vision.push(img);
+  const result = vision.push(img, undefined, botMoves[ply]);
   const ms = Date.now() - started;
   const move = result.moves[ply - 1];
   const expected = truth && truth[ply - 1];
@@ -82,7 +87,7 @@ for (let ply = 1; ply <= count; ply++) {
     'own',
     move.own.toFixed(2),
     'odd',
-    result.odd && result.odd.kind,
+    result.odd && result.odd.kind ? result.odd.kind + ' ' + result.odd.from + result.odd.to : null,
     'ms',
     ms,
     JSON.stringify(result.dbg.img),

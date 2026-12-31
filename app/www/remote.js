@@ -436,7 +436,7 @@ function Remote(opts) {
     }
     switch (mode) {
       case 'err':
-        return { title, text: cam.err, tone: 'warn', buttons: [] };
+        return { title, text: cam.err, tone: 'warn', buttons: [['restart', 'Try again', 1]] };
       case 'start':
         return { title, text: 'The camera is starting…', tone: '', buttons: [] };
       case 'busy':
@@ -551,9 +551,18 @@ function Remote(opts) {
       return;
     }
     const { title, text, tone, buttons } = describe();
+    // While the camera starts or calculates for a moment, the controls stay where they are but cannot be used.
+    // Otherwise the picture would jump to another size and back.
+    const waiting = !!cam && (cam.mode === 'start' || cam.mode === 'busy') && shownButtons !== '';
+    const message = query('.rm-txt');
+    message.style.minHeight = waiting ? message.offsetHeight + 'px' : '';
     query('header b').textContent = title;
-    query('.rm-txt').textContent = text;
-    query('.rm-txt').className = 'rm-txt ' + tone;
+    message.textContent = text;
+    message.className = 'rm-txt ' + tone;
+    query('.rm-pan').inert = waiting;
+    if (waiting) {
+      return draw();
+    }
     const buttonKey = JSON.stringify(buttons);
     if (buttonKey !== shownButtons) {
       shownButtons = buttonKey;
@@ -567,7 +576,9 @@ function Remote(opts) {
     const adjustable = cam && (cam.mode === 'align' || cam.mode === 'check');
     updateSlider('ev', adjustable, cam && cam.ev);
     updateSlider('fd', adjustable, cam && cam.fd);
-    query('[data-a=lens]').hidden = !adjustable || !(cam.lenses > 1);
+    const lensButton = query('[data-a=lens]');
+    lensButton.hidden = !adjustable || !(cam.lenses > 1);
+    lensButton.textContent = cam ? `Switch lens (${cam.lens + 1} of ${cam.lenses})` : '';
     updateZoomButtons();
     draw();
   }

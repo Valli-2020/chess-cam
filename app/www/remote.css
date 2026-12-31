@@ -75,6 +75,11 @@
   margin: 0 auto;
 }
 
+/* The camera starts or calculates for a moment */
+.rm-pan[inert] > :not(.rm-txt) {
+  opacity: 0.45;
+}
+
 /* Zoom levels and the current zoom */
 .rm-zoom {
   display: flex;

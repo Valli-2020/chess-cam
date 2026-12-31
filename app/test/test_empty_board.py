@@ -105,10 +105,10 @@ def check_picture(cam, clock):
 
 def check_corners_by_hand(cam, clock):
     """On an empty board there is a warning, and it goes on by itself once the pieces are there."""
+    show(cam, data_url(lamp_from_the_side(load("empty"))))
     clock.tap("#cam")
     clock.wait_for_timeout(500)
     tap_remote(clock, "edit")
-    show(cam, data_url(lamp_from_the_side(load("empty"))))
     wait_for_message(clock, "looks empty")
     cam.evaluate("corners = act.corners.map((corner) => corner.slice()); messageHandlers.hand()")
     clock.wait_for_function("st.cam.corners && st.cam.auto === 'off'", timeout=5_000)
