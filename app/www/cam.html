@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Schachkamera</title>
+<link rel="stylesheet" href="review.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#0f0f10;color:#f2f2f0;font:17px/1.45 system-ui,sans-serif;overflow:hidden;user-select:none}
+body{display:flex;flex-direction:column;padding:max(14px,env(safe-area-inset-top)) 16px max(14px,env(safe-area-inset-bottom));gap:14px}
+button{font:inherit;color:inherit;border:0;background:#222225;border-radius:12px;min-height:48px;padding:10px 16px}
+button.pri{background:#f2f2f0;color:#111;font-weight:600}
+[hidden]{display:none!important}
+h1{font-size:26px;line-height:1.2;font-weight:600}
+#tx{color:#b9b9be}#tx.warn{color:#e8c14a}
+#qr{display:grid;gap:10px;justify-items:center}
+#qr .code{background:#fff;border-radius:16px;padding:16px;width:min(270px,64vw);line-height:0}#qr .code svg{width:100%;height:auto}
+#qr code{font:600 15px/1.4 ui-monospace,monospace;overflow-wrap:anywhere;text-align:center}
+#pre{flex:1;min-height:0;display:flex;justify-content:center;align-items:center;background:#000;border-radius:14px;overflow:hidden}
+#pre video{width:100%;height:100%;object-fit:contain}
+#btns{display:flex;gap:8px;flex-wrap:wrap}#btns button{flex:1}
+#dark{position:fixed;inset:0;z-index:50;background:#000}#dark i{position:absolute;left:50%;bottom:26px;width:6px;height:6px;border-radius:50%;background:#1d3a1e}
+</style>
+</head>
+<body>
+<h1 id="ti">Mit dem iPhone scannen</h1><p id="tx"></p>
+<div id="qr"><div class="code" hidden></div><code></code></div>
+<div id="pre"><video id="v" autoplay playsinline muted></video></div>
+<div id="btns"></div>
+<div id="dark" hidden><i></i></div>
+<script src="chess.js"></script><script src="vision.js"></script><script src="link.js"></script><script src="review.js"></script><script src="qrcode.js"></script>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x))}catch(e){}}};
+const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+
+/* ---------- Kamera ----------
+   Ansicht und Ecken in Koordinaten des ganzen Kamerabilds bei 1× (0..1), unabhängig vom Zoom. */
+let W=0,H=0,ctx,prep,ring=[],mode='start',err='',peers=0,track=null,caps={},adv={},hw=1,lenses=[],lens=0;
+let view={z:1,cx:.5,cy:.5},corners=null,auto='search',tries=0,cand=null,act=null,back=null;
+async function startCam(id){
+  mode='start';err='';ui();
+  try{if(track)track.stop();
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{...(id?{deviceId:{exact:id}}:{facingMode:'environment'}),width:{ideal:1920},height:{ideal:1440}}});
+    v.srcObject=s;track=s.getVideoTracks()[0];await v.play();while(!v.videoWidth)await sleep(50);
+    try{caps=track.getCapabilities?track.getCapabilities():{}}catch(e){caps={}}adv={};hw=1;
+    try{const d=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput'&&!/front/i.test(d.label));lenses=d.map(d=>d.deviceId);const cur=track.getSettings().deviceId;lens=Math.max(0,lenses.indexOf(cur))}catch(e){lenses=[]}
+    size();toAlign()}
+  catch(e){err=e.name==='NotAllowedError'?'Bitte der App in den Android-Einstellungen die Kamera erlauben.':'Die Kamera lässt sich nicht öffnen ('+e.name+').';mode='err'}
+  push();
+}
+function size(){const s=640/Math.max(v.videoWidth,v.videoHeight);W=Math.round(v.videoWidth*s);H=Math.round(v.videoHeight*s);ctx=canvas(W,H).getContext('2d',{willReadFrequently:true});prep=new Vision(W,H);ring=[]}
+v.addEventListener('resize',()=>{if(W&&Math.abs(v.videoWidth/v.videoHeight-W/H)>.02){size();act=cand=back=null;ready=false;toAlign();push()}});
+function toAlign(){userZoom=false;mode='align';corners=null;auto='search';tries=0;cand=null;view={z:1,cx:.5,cy:.5};setHw(1)}
+const zmin=()=>caps.zoom&&caps.zoom.min<.95?caps.zoom.min:1;
+async function constrain(o){Object.assign(adv,o);for(const k in adv)if(adv[k]===undefined)delete adv[k];try{await track.applyConstraints({advanced:[adv]});return true}catch(e){console.warn('constraint',e);return false}}
+async function setHw(z){if(!caps.zoom||z===hw)return;hw=z;await constrain({zoom:z});ring=[]}
+function clampV(o){const m=.5/hw;o.z=Math.max(hw,Math.min(4,o.z));const r=.5/o.z;for(const k of['cx','cy'])o[k]=Math.max(.5-m+r,Math.min(.5+m-r,o[k]));return o}
+function setView(o){const z=+o.z||1;setHw(z<.97?zmin():1);view=clampV({z,cx:+o.cx,cy:+o.cy});ring=[]}
+function shot(c,w,h,q=view){const vw=v.videoWidth,vh=v.videoHeight,o=.5-.5/hw;c.drawImage(v,(q.cx-.5/q.z-o)*hw*vw,(q.cy-.5/q.z-o)*hw*vh,hw/q.z*vw,hw/q.z*vh,0,0,w,h)}
+const optics=(w,h,q=view)=>({z:q.z,px:(.5-(q.cx-.5/q.z))*q.z*w,py:(.5-(q.cy-.5/q.z))*q.z*h,wide:lens>0});
+const toPx=(p,w,h,q=view)=>[((p[0]-q.cx)*q.z+.5)*w,((p[1]-q.cy)*q.z+.5)*h],toFull=(p,w,h,q=view)=>[(p[0]/w-.5)/q.z+q.cx,(p[1]/h-.5)/q.z+q.cy];
+let moved=false,userZoom=false;
+function sample(){
+  if(!W||v.readyState<2||mode==='start'||mode==='err')return;
+  shot(ctx,W,H);const img=prep.prep(ctx.getImageData(0,0,W,H).data),p=ring[ring.length-1],R=(mode==='run'?act:mode==='check'?cand:null);let m=1;
+  if(p){let n=0,c=0;const r=R&&R.roi,N=r?r.length:W*H;for(let i=0;i<N;i+=11){const q=(r?r[i]:i)*3;c++;if(Math.abs(img[q]-p.img[q])+Math.abs(img[q+1]-p.img[q+1])+Math.abs(img[q+2]-p.img[q+2])>60)n++}m=n/c}
+  ring.push({t:performance.now(),img,m});while(ring.length>(mode==='run'?30:4))ring.shift();
+  // Android wurde beim Prüfen noch verschoben: Brett neu suchen
+  if(mode==='check'&&auto==='found'){if(m>.1)moved=true;else if(moved&&m<.02){moved=false;if(changed(cand.img,img,cand)>6){mode='align';corners=null;auto='search';tries=0;push()}}}
+}
+setInterval(sample,130);
+function changed(a,b,k=act){let n=0;for(let i=0;i<k.roi.length;i+=3){const q=k.roi[i]*3;if(Math.abs(a[q]-b[q])+Math.abs(a[q+1]-b[q+1])+Math.abs(a[q+2]-b[q+2])>75)n++}return 3*n/k.area}
+function still(){for(let i=ring.length-1;i>=0;i--)if(ring[i].m<.02)return ring[i].img;return ring.length?ring[ring.length-1].img:null}
+async function freshImg(){ring=[];for(let i=0;i<14;i++){await sleep(130);if(ring.length>1&&ring[ring.length-1].m<.02)break}return still()}
+
+/* ---------- Erkennung im Hintergrund ---------- */
+const vw=new Worker('vworker.js'),wait={};let vid=0;
+vw.onmessage=e=>{const w=wait[e.data.id];delete wait[e.data.id];e.data.err?w[1](new Error(e.data.err)):w[0](e.data.ok)};
+vw.onerror=e=>{err='Erkennung startet nicht: '+(e.message||'');mode='err';push()};
+const vis=m=>new Promise((a,b)=>{m.id=++vid;wait[m.id]=[a,b];vw.postMessage(m)});
+const posNow=()=>game.on&&!game.result?game.fen:Vision.START;
+let searching=false,run=0;
+async function search(){
+  if(searching||mode!=='align'||auto!=='search'||peers<1||!ring.length||ring[ring.length-1].m>.03)return;
+  searching=true;const id=run,k=960/Math.max(W,H),w=Math.round(W*k),h=Math.round(H*k),q={...view},l=lens;
+  try{const c=canvas(w,h).getContext('2d',{willReadFrequently:true});shot(c,w,h,q);const img=new Vision(w,h).prep(c.getImageData(0,0,w,h).data);
+    const r=await vis({t:'find',w,h,o:optics(w,h,q),img,fen:posNow()});
+    if(id===run&&mode==='align'&&auto==='search'&&l===lens&&JSON.stringify(q)===JSON.stringify(view)){
+      if(r){corners=r.corners.map(p=>toFull(p,w,h,q));fit();auto='found';await calibrate(true)}
+      else{if(++tries===2&&!userZoom&&view.z>1){setView({z:1,cx:.5,cy:.5});push()}if(tries>=4&&!corners){defaults();push()}}}}
+  catch(e){console.error(e)}
+  searching=false;
+}
+setInterval(search,700);
+function defaults(){const a=.62/view.z,b=.5/view.z*W/H*1.2;corners=[[-a/2,-b/2],[a/2,-b/2],[a/2,b/2],[-a/2,b/2]].map(p=>[p[0]+view.cx,p[1]+view.cy])}
+function fit(){             // so weit heranzoomen, dass Brett und Figuren das Bild füllen
+  const o=optics(W,H),g=new Vision(W,H,o).geometry(Vision.sortCorners(corners.map(p=>toPx(p,W,H))),0,.75,1);if(!g)return;
+  const P=[];for(const [x,y] of[[0,0],[8,0],[8,8],[0,8]])P.push(toFull(g.P(x,y,0),W,H),toFull(g.P(x,y,1.9),W,H));
+  const X=P.map(p=>p[0]),Y=P.map(p=>p[1]),x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...Y),y1=Math.max(...Y);setView({z:Math.min(4,.92/Math.max(x1-x0,y1-y0)),cx:(x0+x1)/2,cy:(y0+y1)/2})}
+async function calibrate(isAuto){
+  const id=++run;mode='busy';err='';push();
+  try{const img=await freshImg();if(id!==run)return;if(!img)throw 0;const q={...view},r=await vis({t:'calibrate',w:W,h:H,o:optics(W,H,q),img,fen:posNow(),corners:corners.map(c=>toPx(c,W,H,q))});if(id!==run)return;
+    corners=r.corners.map(p=>toFull(p,W,H,q));cand={info:r.info,roi:r.roi,area:r.area,outline:r.outline,view:q,corners,img,lens,hw};moved=false;mode='check'}
+  catch(e){if(id!==run)return;mode='align';if(!isAuto){err='Mit diesen Ecken geht es nicht. Bitte neu setzen.';auto='off'}}
+  push();
+}
+
+/* ---------- Partie ---------- */
+let game=null,queue=[],working=false,raws=[],clocks=[],rev=0,ready=false,diag=[];
+function fresh(live){game={date:Date.now(),live:!!live,moves:[],alts:[],analysis:{},result:null,why:'',warn:'',on:false,fen:Vision.START};queue=[];raws=[];clocks=[];diag=[]}
+fresh(false);
+const link=Link('cam','',msg=>onmsg(msg),p=>{if(p!==peers){const was=peers;peers=p;ui();if(p>0&&was<1)touch()}});
+const rv=Review({send:m=>onmsg(m),visible:s=>s.live||!!s.result||!!s.archived});
+const range=(c,k)=>c&&c.max>c.min?{min:c.min,max:c.max,step:c.step||0,val:adv[k]??(()=>{try{return track.getSettings()[k]}catch(e){}})()??(c.min+c.max)/2}:null;
+function camState(){return{mode,err,auto,corners:mode==='align'?corners:null,zmin:zmin(),lenses:lenses.length,back:!!back,info:mode==='check'&&cand?{elev:cand.info.elev,ok:cand.info.ok,contrast:cand.info.contrast}:null,
+  ev:track?range(caps.exposureCompensation,'exposureCompensation'):null,fd:track&&(caps.focusMode||[]).includes('manual')?range(caps.focusDistance,'focusDistance'):null}}
+function push(){game.ready=ready;game.rev=++rev;link.send({t:'state',...game,cam:camState()});rv.update(game);ui()}
+let pushT;const pushSoon=()=>{clearTimeout(pushT);pushT=setTimeout(push,150)};
+function archive(){if(!game.moves.length)return;const l=store.get('games',[]).filter(g=>g.date!==game.date);l.unshift({date:game.date,moves:game.moves,analysis:game.analysis,result:game.result||'*',why:game.why});store.set('games',l.slice(0,60))}
+let chain=Promise.resolve();const later=f=>chain=chain.then(f).catch(e=>{console.error(e);game.warn='Fehler bei der Erkennung: '+e.message;push()});
+const idle=async()=>{while(queue.length||working)await sleep(60)};
+let viewer=0;
+function onmsg(m){
+  const T=m.t,tuning=mode==='align'||mode==='check';
+  if(T==='hello'||T==='sync')return push();
+  if(T==='view'){viewer=performance.now();return}
+  if(T==='zoom'){if(!tuning)return;userZoom=true;setView(m);if(mode==='check')mode='align',auto='off';err='';return pushSoon()}
+  if(T==='corners'){if(mode!=='align'||!Array.isArray(m.c)||m.c.length!==4)return;corners=m.c.map(p=>[+p[0],+p[1]]);auto='off';err='';return pushSoon()}
+  if(T==='find'){if(!tuning)return;run++;userZoom=false;mode='align';corners=null;auto='search';tries=0;err='';return push()}
+  if(T==='hand'){if(mode!=='align')return;run++;auto='off';if(!corners)defaults();return push()}
+  if(T==='apply'){if(mode==='align'&&corners){auto='off';calibrate()}return}
+  if(T==='edit'){run++;if(mode==='run'){back={act,ready,adv:{...adv},hw,lens};ready=false;corners=null;auto='search';tries=0;userZoom=false;mode='align'}
+    else if(mode==='check'){mode='align';auto='off';corners=cand.corners}return push()}
+  if(T==='cancel'){if(!back)return;run++;const b=back;back=null;return later(async()=>{if(b.lens!==lens)await startCam(lenses[b.lens]);act=b.act;await constrain({...b.adv,...(caps.zoom?{zoom:b.hw}:{})});hw=b.hw;view={...act.view};ring=[];ready=true;mode='run';push()})}
+  if(T==='accept'){if(mode!=='check')return;const c=cand,g=game;act=c;back=null;mode='run';ring=[];ready=true;touch();push();
+    return later(async()=>{await idle();await vis({t:'accept'});if(!g.on||g.result||g!==game)return;const img=await freshImg(),r=await vis({t:'resume',img});raws[g.moves.length]=img;snap(img,g.moves.length);g.warn='';push()})}
+  if(T==='set'){if(m.k==='ev')constrain({exposureCompensation:m.v});if(m.k==='fd')constrain({focusMode:'manual',focusDistance:m.v});if(m.k==='af')constrain({focusMode:'continuous',focusDistance:undefined});return pushSoon()}
+  if(T==='lens'){if(tuning&&lenses.length>1){run++;return startCam(lenses[(lens+1)%lenses.length])}return}
+  if(T==='games')return link.send({t:'games',list:store.get('games',[])});
+  if(T==='diag'){game.diag=saveDiag();return push()}
+  if(T==='init'){if(!game.on)game.live=!!m.live;return push()}
+  if(T==='ack'){game.warn='';game.slip=false;return pushSoon()}
+  if(T==='new'){archive();fresh(m.live);return push()}
+  if(T==='begin'){const g=game,img=still();return later(async()=>{
+    if(!ready||!img){g.warn='Kamera nicht bereit, Züge werden nicht aufgezeichnet';return push()}
+    const r=await vis({t:'begin',img});if(g!==game)return;raws=[img];g.on=true;snap(img,0);
+    if(r.drift>.45){g.warn='Grundstellung sieht anders aus als beim Ausrichten. Kamera verrutscht?';g.slip=true}push()})}
+  if(T==='press'){if(game.on&&!game.result&&ready)queue.push({at:performance.now(),clk:m.clk});return work()}
+  if(T==='over'){const g=game;return later(async()=>{await idle();if(g!==game||g.result)return;g.result=m.result;g.why=m.why||'';archive();push();think()})}
+  if(T==='fix')return later(async()=>{while(working)await sleep(50);if(game.on)take(await vis({t:'fix',ply:m.ply,san:m.san}))});
+  if(T==='drop')return later(async()=>{while(working)await sleep(50);if(!game.on)return;clocks.splice(m.ply,1);diag.splice(m.ply,1);raws.splice(m.ply,1);take(await vis({t:'drop',ply:m.ply}))});
+}
+/* Nach dem Uhrendruck: das Bild wählen, in dem sich am wenigsten außer dem Zug verändert hat (Hände weg) */
+async function pick(p){
+  let best=null,seen=0;const prev=raws[raws.length-1];
+  while(true){
+    const now=performance.now(),next=queue[1];
+    for(const f of ring){if(f.t<=seen||f.t<p.at-60||next&&f.t>next.at)continue;seen=f.t;
+      const c=changed(prev,f.img),s=c+f.m*25;if(!best||s<best.s)best={s,c,m:f.m,img:f.img}}
+    if(best){if(best.c>.3&&best.c<4.5&&best.m<.03&&now-p.at>400)break;if(next&&now>next.at+150)break;if(now-p.at>2800)break}
+    else if(now-p.at>4000)return ring.length?ring[ring.length-1].img:null;
+    await sleep(60);
+  }
+  return best.img;
+}
+async function work(){
+  if(working)return;working=true;
+  try{while(queue.length){const g=game,p=queue[0],img=await pick(p);if(g!==game)break;queue.shift();if(!img)continue;
+    raws.push(img);if(raws.length>4)raws[raws.length-5]=null;clocks[raws.length-1]=p.clk;snap(img,raws.length-1);take(await vis({t:'push',img}),g)}}
+  catch(e){console.error(e);game.warn='Fehler bei der Erkennung: '+e.message;push()}
+  working=false;ui();
+}
+function take(r,g=game){if(g!==game)return;
+  g.moves=r.moves.map((m,i)=>({san:m.san,sure:m.sure,fixed:m.fixed,clk:clocks[i+1]??null}));g.fen=r.fen;
+  g.alts=[];if(r.alts&&r.alts.length)g.alts[g.moves.length]=r.alts;
+  if(r.shift&&Math.hypot(...r.shift)>9){g.warn='Kamera verrutscht? Tippen zum Ausrichten';g.slip=true}
+  if(r.bad!=null){g.warn='Ab Zug '+((r.bad+1)>>1)+' passt es nicht mehr. Bitte die Zugliste prüfen.';g.slip=false}
+  const c=new Chess(r.fen);
+  if(c.isGameOver()&&!g.result&&g.moves.length&&g.moves[g.moves.length-1].sure&&c.isCheckmate()){g.result=c.turn()==='w'?'0-1':'1-0';g.why='Matt';archive()}
+  else if(g.result&&g.why==='Matt'&&!c.isCheckmate()){g.result=null;g.why=''}
+  push();think();
+}
+// Kleine Bilder je Zug merken, damit man Fehlerkennungen später untersuchen kann
+function snap(img,i){const c=canvas(W,H),x=c.getContext('2d'),d=x.createImageData(W,H);for(let i=0;i<W*H;i++){d.data[i*4]=img[i*3];d.data[i*4+1]=img[i*3+1];d.data[i*4+2]=img[i*3+2];d.data[i*4+3]=255}x.putImageData(d,0,0);
+  diag[i]={j:c.toDataURL('image/jpeg',.85),view:act.view,corners:act.corners,info:{elev:act.info.elev,f:act.info.f,hs:act.info.hs,rot:act.info.rot}}}
+function saveDiag(){if(!(window.App&&App.save))return'Speichern geht nur in der App.';return App.save('schach-test-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json',JSON.stringify({v:2,w:W,h:H,lens,moves:game.moves,images:diag}))}
+
+/* ---------- Livebild fürs iPhone ---------- */
+let sending=false,outl=null,outRev=-1;
+setInterval(async()=>{
+  if(sending||!W||performance.now()-viewer>4000||v.readyState<2)return;sending=true;
+  try{const k=800/Math.max(W,H),w=Math.round(W*k),h=Math.round(H*k),c=canvas(w,h),x=c.getContext('2d'),q={...view};shot(x,w,h,q);
+    let o=null;if(mode==='check'&&cand)o=cand.outline;
+    else if(mode==='run'&&act&&!working){if(game.fen!==outRev){outRev=game.fen;outl=await vis({t:'outline',fen:game.fen}).catch(()=>null)}o=outl}
+    if(o){x.fillStyle='#4dfaff';for(const p of o)x.fillRect((p%W)*k,(p/W|0)*k,1.7,1.7)}
+    const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.72));await fetch('/api/frame?role=cam',{method:'POST',body:b,headers:{'X-View':[q.z,q.cx,q.cy].join()}})}
+  catch(e){}
+  sending=false;
+},170);
+
+/* ---------- Stockfish ---------- */
+const sf=new Worker('stockfish-19-lite-single.js');let sfReady=false,job=null,line=null;
+sf.onmessage=e=>{const s=String(e.data);
+  if(s==='uciok'){sf.postMessage('setoption name Hash value 32');sf.postMessage('isready')}
+  if(s==='readyok'){sfReady=true;think()}
+  if(!job)return;
+  const m=s.match(/^info .*\bscore (cp|mate) (-?\d+)/);if(m&&!/bound/.test(s))line=m[1]==='mate'?{mate:+m[2]}:{cp:+m[2]};
+  if(s.startsWith('bestmove')){const k=job.fen.split(' ')[1]==='w'?1:-1,b=s.split(' ')[1],l=line||{cp:0},a={best:b==='(none)'?null:b};
+    if(l.mate!=null)a.mate=l.mate===0?0:l.mate*k;else a.cp=l.cp*k;
+    if(job.g===game)game.analysis[job.fen]=a;job=null;line=null;pushSoon();if(!think()&&game.result)archive()}};
+sf.onerror=()=>{game.warn='Stockfish startet nicht';push()};sf.postMessage('uci');
+function think(){if(!sfReady||job)return true;if(!game.moves.length)return false;
+  const c=new Chess(),f=[c.fen()];for(const m of game.moves){try{c.move(m.san)}catch(e){break}f.push(c.fen())}
+  const open=f.filter(x=>!game.analysis[x]);if(!open.length)return false;
+  const fen=game.live?open[open.length-1]:open[0];job={fen,g:game};line=null;sf.postMessage('position fen '+fen);sf.postMessage('go movetime 900');return true}
+
+/* ---------- Anzeige auf dem Android ---------- */
+let urls=[],showQr=false,touched=performance.now(),dark=false;
+async function getUrls(){try{const u=await(await fetch('/api/urls?role=cam')).json();if(u.join()!==urls.join()){urls=u;ui()}}catch(e){}}
+getUrls();setInterval(()=>{if(peers<1)getUrls()},3000);
+const touch=()=>{touched=performance.now();setDark(false)};
+function setDark(d){if(d===dark)return;dark=d;$('dark').hidden=!d;if(window.App&&App.dim)App.dim(d)}
+addEventListener('pointerdown',touch,true);
+$('dark').addEventListener('click',e=>e.stopPropagation());
+setInterval(()=>{if(mode==='run'&&peers>0&&!rv.opened&&!document.querySelector('.rv-games')&&performance.now()-touched>8000)setDark(true);else if(peers<1||mode!=='run')setDark(false)},500);
+function btn(t,f,pri){const b=document.createElement('button');b.textContent=t;if(pri)b.className='pri';b.onclick=f;$('btns').append(b)}
+function ui(){
+  $('btns').textContent='';let t,x,w=false;const qr=peers<1||showQr;
+  if(qr){t='Mit dem iPhone scannen';x=urls.length?'Beide Handys müssen im selben WLAN sein. Klappt es nicht, schalte am Android den Hotspot ein und verbinde das iPhone damit.':'Kein WLAN gefunden. Verbinde das Android mit dem WLAN oder schalte den Hotspot ein.'}
+  else if(mode==='run'){t=game.result?'Partie beendet':game.on?'Partie läuft':'Bereit';x='Der Bildschirm wird gleich dunkel. Antippen weckt ihn. Die App muss offen bleiben.'}
+  else{t='Verbunden';x='Stell das Handy so hin, dass das ganze Brett zu sehen ist. Alles Weitere machst du am iPhone.'}
+  if(mode==='err'){x=err;w=true;btn('Kamera nochmal starten',()=>startCam(),1)}
+  $('qr').hidden=!qr;const u=urls[0],c=$('qr').querySelector('.code');c.hidden=!u;$('qr').querySelector('code').textContent=urls.join('  ');
+  if(u&&c.dataset.u!==u){c.dataset.u=u;const q=qrcode(0,'M');q.addData(u);q.make();c.innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}
+  $('ti').textContent=t;$('tx').textContent=x;$('tx').className=w?'warn':'';
+  if(peers>0)btn(showQr?'QR-Code ausblenden':'QR-Code zeigen',()=>{showQr=!showQr;ui()});
+  btn('Frühere Partien',()=>GamesList(store.get('games',[]),g=>rv.open(g,0)));
+}
+ui();startCam();
+</script>
+</body>
+</html>

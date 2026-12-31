@@ -1,0 +1,11 @@
+# Signing keys and personal data never belong in this repository
+*.jks
+*.keystore
+private/
+
+# Build output and downloaded tools
+sdk/
+app/b/
+app/out/
+*.apk
+*.idsig
