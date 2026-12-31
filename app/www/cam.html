@@ -16,7 +16,7 @@ h1{font-size:26px;line-height:1.2;font-weight:600}
 #tx{color:#b9b9be}#tx.warn{color:#e8c14a}
 #qr{display:grid;gap:10px;justify-items:center}
 #qr .code{background:#fff;border-radius:16px;padding:16px;width:min(270px,64vw);line-height:0}#qr .code svg{width:100%;height:auto}
-#qr code{font:600 15px/1.4 ui-monospace,monospace;overflow-wrap:anywhere;text-align:center}
+#alt{text-align:center;color:#b9b9be;font-size:16px}#alt b{color:#f2f2f0;font-weight:600;white-space:nowrap}
 #pre{flex:1;min-height:0;display:flex;justify-content:center;align-items:center;background:#000;border-radius:14px;overflow:hidden}
 #pre video{width:100%;height:100%;object-fit:contain}
 #btns{display:flex;gap:8px;flex-wrap:wrap}#btns button{flex:1}
@@ -24,15 +24,15 @@ h1{font-size:26px;line-height:1.2;font-weight:600}
 </style>
 </head>
 <body>
-<h1 id="ti">Mit dem iPhone scannen</h1><p id="tx"></p>
-<div id="qr"><div class="code" hidden></div><code></code></div>
+<h1 id="ti">Zweites Gerät verbinden</h1><p id="tx"></p>
+<div id="qr"><div class="code" hidden></div><p id="alt"></p></div>
 <div id="pre"><video id="v" autoplay playsinline muted></video></div>
 <div id="btns"></div>
 <div id="dark" hidden><i></i></div>
 <script src="chess.js"></script><script src="vision.js"></script><script src="link.js"></script><script src="review.js"></script><script src="qrcode.js"></script>
 <script>
 const $=id=>document.getElementById(id),v=$('v'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x))}catch(e){}}};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,x){try{localStorage.setItem(k,JSON.stringify(x));return true}catch(e){return false}}};
 const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
 
 /* ---------- Kamera ----------
@@ -64,7 +64,7 @@ const toPx=(p,w,h,q=view)=>[((p[0]-q.cx)*q.z+.5)*w,((p[1]-q.cy)*q.z+.5)*h],toFul
 let moved=false,userZoom=false;
 function sample(){
   if(!W||v.readyState<2||mode==='start'||mode==='err')return;
-  shot(ctx,W,H);const img=prep.prep(ctx.getImageData(0,0,W,H).data),p=ring[ring.length-1],R=(mode==='run'?act:mode==='check'?cand:null);let m=1;
+  shot(ctx,W,H);const img=prep.prep(ctx.getImageData(0,0,W,H).data),p=ring[ring.length-1],R=(mode==='run'?act:mode==='check'||mode==='empty'||mode==='refill'?cand:null);let m=1;
   if(p){let n=0,c=0;const r=R&&R.roi,N=r?r.length:W*H;for(let i=0;i<N;i+=11){const q=(r?r[i]:i)*3;c++;if(Math.abs(img[q]-p.img[q])+Math.abs(img[q+1]-p.img[q+1])+Math.abs(img[q+2]-p.img[q+2])>60)n++}m=n/c}
   ring.push({t:performance.now(),img,m});while(ring.length>(mode==='run'?30:4))ring.shift();
   // Android wurde beim Prüfen noch verschoben: Brett neu suchen
@@ -107,18 +107,32 @@ async function calibrate(isAuto){
   push();
 }
 
+/* ---------- Log: läuft immer mit, liegt auf dem Android und lässt sich als ZIP speichern ---------- */
+const VERSION='4.2';let logId=String(Date.now()),lines=[],logSeq=0;
+const logPost=(f,body,a)=>fetch('/api/log?role=cam&g='+logId+'&f='+f+(a?'&a=1':''),{method:'POST',body}).catch(()=>{});
+function log(e,d={}){lines.push(JSON.stringify({t:Date.now(),e,...d}))}
+function flushLog(){if(lines.length){const b=lines.join('\n')+'\n';lines=[];return logPost('log.jsonl',b,true)}}
+setInterval(flushLog,1000);
+function logImg(name,img,q=.93){if(!img)return;const c=canvas(W,H),x=c.getContext('2d'),d=x.createImageData(W,H);for(let i=0;i<W*H;i++){d.data[i*4]=img[i*3];d.data[i*4+1]=img[i*3+1];d.data[i*4+2]=img[i*3+2];d.data[i*4+3]=255}x.putImageData(d,0,0);c.toBlob(b=>b&&logPost(name,b),'image/jpeg',q)}
+function logPhoto(name){try{const c=canvas(Math.round(v.videoWidth*1280/Math.max(v.videoWidth,v.videoHeight)),Math.round(v.videoHeight*1280/Math.max(v.videoWidth,v.videoHeight)));c.getContext('2d').drawImage(v,0,0,c.width,c.height);c.toBlob(b=>b&&logPost(name,b),'image/jpeg',.85)}catch(e){}}
+function logSetup(){let set={};try{set=track.getSettings()}catch(e){}log('setup',{version:VERSION,ua:navigator.userAgent,video:[v.videoWidth,v.videoHeight],w:W,h:H,settings:set,caps:Object.keys(caps),lens,lenses:lenses.length,hw})}
+addEventListener('error',e=>log('error',{m:e.message,at:e.filename+':'+e.lineno}));addEventListener('unhandledrejection',e=>log('error',{m:String(e.reason&&e.reason.stack||e.reason)}));
+
 /* ---------- Partie ---------- */
-let game=null,queue=[],working=false,raws=[],clocks=[],rev=0,ready=false,diag=[];
-function fresh(live){game={date:Date.now(),live:!!live,moves:[],alts:[],analysis:{},result:null,why:'',warn:'',on:false,fen:Vision.START};queue=[];raws=[];clocks=[];diag=[]}
-fresh(false);
+let game=null,queue=[],working=false,raws=[],clocks=[],rev=0,ready=false;
+let setup=store.get('setup',{live:false,bot:null,elo:1200,names:['','']});
+function fresh(c){if(c){setup={live:!!c.live,bot:c.bot===0||c.bot===1?c.bot:null,elo:Math.max(400,Math.min(2800,+c.elo||1200)),names:[0,1].map(i=>String(c.names&&c.names[i]||'').trim().slice(0,20))};store.set('setup',setup)}
+  game={date:Date.now(),live:setup.live,bot:setup.bot===null?null:{side:setup.bot,elo:setup.elo},names:setup.names,rating:null,moves:[],alts:[],analysis:{},result:null,why:'',warn:'',on:false,fen:Vision.START};queue=[];raws=[];clocks=[];flushLog();logId=String(game.date);log('new',{setup});if(W)logSetup();if(act)logAct()}
+const logAct=()=>log('kamera',{view:act.view,corners:act.corners,info:act.info,empty:!!act.empty});
+fresh();
 const link=Link('cam','',msg=>onmsg(msg),p=>{if(p!==peers){const was=peers;peers=p;ui();if(p>0&&was<1)touch()}});
-const rv=Review({send:m=>onmsg(m),visible:s=>s.live||!!s.result||!!s.archived});
+const rv=Review({send:m=>onmsg(m),flush:()=>flushLog(),visible:s=>s.live||!!s.result||!!s.archived});
 const range=(c,k)=>c&&c.max>c.min?{min:c.min,max:c.max,step:c.step||0,val:adv[k]??(()=>{try{return track.getSettings()[k]}catch(e){}})()??(c.min+c.max)/2}:null;
-function camState(){return{mode,err,auto,corners:mode==='align'?corners:null,zmin:zmin(),lenses:lenses.length,back:!!back,info:mode==='check'&&cand?{elev:cand.info.elev,ok:cand.info.ok,contrast:cand.info.contrast}:null,
+function camState(){return{mode,err,auto,corners:mode==='align'?corners:null,zmin:zmin(),lenses:lenses.length,back:!!back,info:(mode==='check'||mode==='empty'||mode==='refill')&&cand?{elev:cand.info.elev,ok:cand.info.ok,contrast:cand.info.contrast}:null,
   ev:track?range(caps.exposureCompensation,'exposureCompensation'):null,fd:track&&(caps.focusMode||[]).includes('manual')?range(caps.focusDistance,'focusDistance'):null}}
-function push(){game.ready=ready;game.rev=++rev;link.send({t:'state',...game,cam:camState()});rv.update(game);ui()}
+function push(){game.ready=ready;game.players=playerInfo();game.rev=++rev;link.send({t:'state',...game,cam:camState()});rv.update(game);ui()}
 let pushT;const pushSoon=()=>{clearTimeout(pushT);pushT=setTimeout(push,150)};
-function archive(){if(!game.moves.length)return;const l=store.get('games',[]).filter(g=>g.date!==game.date);l.unshift({date:game.date,moves:game.moves,analysis:game.analysis,result:game.result||'*',why:game.why});store.set('games',l.slice(0,60))}
+function archive(){if(!game.moves.length)return;const l=store.get('games',[]).filter(g=>g.date!==game.date);l.unshift({date:game.date,moves:game.moves,analysis:game.analysis,result:game.result||'*',why:game.why,names:game.names,bot:game.bot&&{side:game.bot.side,elo:game.bot.elo},rating:game.rating,players:playerInfo()});for(let n=100;n>0&&!store.set('games',l.slice(0,n));n-=20);}
 let chain=Promise.resolve();const later=f=>chain=chain.then(f).catch(e=>{console.error(e);game.warn='Fehler bei der Erkennung: '+e.message;push()});
 const idle=async()=>{while(queue.length||working)await sleep(60)};
 let viewer=0;
@@ -132,67 +146,101 @@ function onmsg(m){
   if(T==='hand'){if(mode!=='align')return;run++;auto='off';if(!corners)defaults();return push()}
   if(T==='apply'){if(mode==='align'&&corners){auto='off';calibrate()}return}
   if(T==='edit'){run++;if(mode==='run'){back={act,ready,adv:{...adv},hw,lens};ready=false;corners=null;auto='search';tries=0;userZoom=false;mode='align'}
-    else if(mode==='check'){mode='align';auto='off';corners=cand.corners}return push()}
+    else if(mode==='check'||mode==='empty'||mode==='refill'){mode='align';auto='off';corners=cand.corners}return push()}
+  if(T==='empty'){if(mode==='check'){run++;mode='empty';err='';push()}return}
+  if(T==='shoot'){if(mode!=='empty')return;const id=++run;return later(async()=>{const img=await freshImg();if(id!==run||mode!=='empty'||!img)return;
+    if(changed(cand.img,img,cand)<8){err='Es scheinen noch Figuren auf dem Brett zu stehen.';return push()}cand.empty=img;err='';mode='refill';push()})}
   if(T==='cancel'){if(!back)return;run++;const b=back;back=null;return later(async()=>{if(b.lens!==lens)await startCam(lenses[b.lens]);act=b.act;await constrain({...b.adv,...(caps.zoom?{zoom:b.hw}:{})});hw=b.hw;view={...act.view};ring=[];ready=true;mode='run';push()})}
-  if(T==='accept'){if(mode!=='check')return;const c=cand,g=game;act=c;back=null;mode='run';ring=[];ready=true;touch();push();
-    return later(async()=>{await idle();await vis({t:'accept'});if(!g.on||g.result||g!==game)return;const img=await freshImg(),r=await vis({t:'resume',img});raws[g.moves.length]=img;snap(img,g.moves.length);g.warn='';push()})}
+  if(T==='accept'){if(mode==='empty'||mode==='refill')mode='check';if(mode!=='check')return;const c=cand,g=game;act=c;back=null;mode='run';ring=[];ready=true;touch();push();
+    return later(async()=>{await idle();await vis({t:'accept',empty:c.empty});logSetup();logAct();logImg('ausgerichtet.jpg',c.img);logImg('leer.jpg',c.empty);logPhoto('foto.jpg');log('position',{fen:g.on?g.fen:Vision.START,ply:g.moves.length});if(!g.on||g.result||g!==game)return;const img=await freshImg(),r=await vis({t:'resume',img});raws[g.moves.length]=img;const nm='neu'+g.moves.length+'.jpg';logImg(nm,img);log('neu ausgerichtet',{ply:g.moves.length,img:nm,fen:g.fen});g.warn='';push()})}
   if(T==='set'){if(m.k==='ev')constrain({exposureCompensation:m.v});if(m.k==='fd')constrain({focusMode:'manual',focusDistance:m.v});if(m.k==='af')constrain({focusMode:'continuous',focusDistance:undefined});return pushSoon()}
   if(T==='lens'){if(tuning&&lenses.length>1){run++;return startCam(lenses[(lens+1)%lenses.length])}return}
-  if(T==='games')return link.send({t:'games',list:store.get('games',[])});
-  if(T==='diag'){game.diag=saveDiag();return push()}
-  if(T==='init'){if(!game.on)game.live=!!m.live;return push()}
+  if(T==='cc')return void chessCom(m);
+  if(T==='ccset')return setElo(m);
+  if(T==='open'){arch=store.get('games',[]).find(g=>g.date===m.date)||null;if(arch)link.send({t:'arch',date:arch.date,analysis:arch.analysis});return void think()}
+  if(T==='games')return link.send({t:'games',list:store.get('games',[]),players:store.get('players',{})});
+  if(T==='log'){return later(async()=>{await saveLog(m.id);push()})}
+  if(T==='undo'){const g=game;return later(async()=>{await idle();if(!g.illegal)return;const ply=g.illegal.ply;log('zurueckgenommen',{ply});g.illegal=null;let r=null;while(g.moves.length>=ply&&g.moves.length){const n=g.moves.length;r=await vis({t:'drop',ply:n});raws.splice(n,1);clocks.splice(n,1);take(r,g)}if(!raws[raws.length-1]){const img=await freshImg();raws[raws.length-1]=img}push();think()})}
+  if(T==='legal'){if(game.illegal)log('doch legal',{ply:game.illegal.ply});game.illegal=null;push();return think()}
+  if(T==='uhr'){log('uhr',{d:m.d});return}
+  if(T==='init'){if(!game.on&&m.cfg)fresh(m.cfg);return push()}
+  if(T==='botok'){const g=game,a=g.illegal;if(!a||a.kind!=='bot')return;log('bot steht richtig',{ply:a.ply});g.illegal=null;return later(async()=>{await idle();take(await vis({t:'fix',ply:a.ply,san:a.want}),g)})}
   if(T==='ack'){game.warn='';game.slip=false;return pushSoon()}
-  if(T==='new'){archive();fresh(m.live);return push()}
+  if(T==='new'){archive();fresh(m.cfg);return push()}
+  if(T==='begin'&&game.on&&game.moves.length){archive();fresh();push()}
   if(T==='begin'){const g=game,img=still();return later(async()=>{
     if(!ready||!img){g.warn='Kamera nicht bereit, Züge werden nicht aufgezeichnet';return push()}
-    const r=await vis({t:'begin',img});if(g!==game)return;raws=[img];g.on=true;snap(img,0);
+    const r=await vis({t:'begin',img});if(g!==game)return;raws=[img];g.on=true;logImg('000.jpg',img);logImg('leer.jpg',act.empty);logPhoto('foto.jpg');logAct();log('beginn',{drift:r.drift,img:'000.jpg'});think();
     if(r.drift>.45){g.warn='Grundstellung sieht anders aus als beim Ausrichten. Kamera verrutscht?';g.slip=true}push()})}
-  if(T==='press'){if(game.on&&!game.result&&ready)queue.push({at:performance.now(),clk:m.clk});return work()}
-  if(T==='over'){const g=game;return later(async()=>{await idle();if(g!==game||g.result)return;g.result=m.result;g.why=m.why||'';archive();push();think()})}
+  if(T==='press'){log('uhrendruck',{side:m.side,clk:m.clk,on:game.on,ready});if(game.on&&!game.result&&ready&&!game.illegal)queue.push({at:performance.now(),clk:m.clk});return work()}
+  if(T==='over'){const g=game;return later(async()=>{await idle();if(g!==game||g.result)return;g.result=m.result;g.why=m.why||'';rateElo();log('ende',{result:g.result,why:g.why,moves:g.moves.map(x=>x.san)});archive();push();think()})}
+  if(T==='fix'){log('korrektur',{ply:m.ply,von:game.moves[m.ply-1]&&game.moves[m.ply-1].san,zu:m.san});if(game.illegal&&game.illegal.ply===m.ply)game.illegal=null}
   if(T==='fix')return later(async()=>{while(working)await sleep(50);if(game.on)take(await vis({t:'fix',ply:m.ply,san:m.san}))});
-  if(T==='drop')return later(async()=>{while(working)await sleep(50);if(!game.on)return;clocks.splice(m.ply,1);diag.splice(m.ply,1);raws.splice(m.ply,1);take(await vis({t:'drop',ply:m.ply}))});
+  if(T==='drop')return later(async()=>{while(working)await sleep(50);if(!game.on)return;log('geloescht',{ply:m.ply});clocks.splice(m.ply,1);raws.splice(m.ply,1);take(await vis({t:'drop',ply:m.ply}))});
 }
-/* Nach dem Uhrendruck: das Bild wählen, in dem sich am wenigsten außer dem Zug verändert hat (Hände weg) */
-async function pick(p){
-  let best=null,seen=0;const prev=raws[raws.length-1];
+/* Nach dem Uhrendruck: ruhige Bilder ohne Hand wählen und bis zu drei davon zu einem rauscharmen Bild verbinden */
+async function pick(p,from=p.at-60,max=2800){
+  let L=[],seen=0,low=1e9,lowAt=0;const prev=raws[raws.length-1],t0=performance.now();
   while(true){
     const now=performance.now(),next=queue[1];
-    for(const f of ring){if(f.t<=seen||f.t<p.at-60||next&&f.t>next.at)continue;seen=f.t;
-      const c=changed(prev,f.img),s=c+f.m*25;if(!best||s<best.s)best={s,c,m:f.m,img:f.img}}
-    if(best){if(best.c>.3&&best.c<4.5&&best.m<.03&&now-p.at>400)break;if(next&&now>next.at+150)break;if(now-p.at>2800)break}
-    else if(now-p.at>4000)return ring.length?ring[ring.length-1].img:null;
+    for(const f of ring){if(f.t<=seen||f.t<from||next&&f.t>next.at)continue;seen=f.t;const c=changed(prev,f.img);L.push({s:c+f.m*25,c,m:f.m,img:f.img,t:f.t})}
+    L.sort((a,b)=>a.s-b.s);if(L.length>5)L.length=5;const b=L[0],good=L.filter(x=>x.s<b.s+.7&&x.m<.03);if(b&&b.s<low-.4){low=b.s;lowAt=now}
+    if(from>p.at&&queue[1])return null;
+    if(b){if(good.length>=3&&now-lowAt>900&&now-p.at>900)break;if(b.c>.3&&b.c<5&&good.length>=3&&now-p.at>400)break;if(next&&now>next.at+150)break;if(now-t0>max)break}
+    else if(queue[1]&&from>p.at)return null;
+    else if(now-t0>max+1200){const f=ring[ring.length-1];return f?{img:f.img,c:-1,m:f.m,n:1}:null}
     await sleep(60);
   }
-  return best.img;
+  const b=L[0],good=L.filter(x=>x.s<b.s+.7&&x.m<.03).slice(0,3);
+  return{img:good.length===3?median3(good[0].img,good[1].img,good[2].img):b.img,c:+b.c.toFixed(2),m:+b.m.toFixed(3),n:good.length,wait:Math.round(performance.now()-p.at)};
 }
+function median3(a,b,c){const o=new Uint8ClampedArray(a.length);for(let i=0;i<o.length;i++){const x=a[i],y=b[i],z=c[i];o[i]=x>y?(y>z?y:x>z?z:x):(x>z?x:y>z?z:y)}return o}
+const num=n=>String(n).padStart(3,'0');
+function note(ply,look,f,r,ms,name){const m=r.moves[r.moves.length-1]||{};log('zug',{ply,look,img:name,san:m.san,sure:m.sure,margin:m.margin===Infinity?99:+(m.margin||0).toFixed(2),own:+(m.own||0).toFixed(2),odd:r.odd,frame:{c:f.c,m:f.m,n:f.n,wait:f.wait},ms,dbg:r.dbg,fen:r.fen})}
+const quality=r=>{const m=r.moves[r.moves.length-1]||{};return(m.sure?3:0)-(r.odd&&r.odd.kind?2:0)+Math.min(3,m.margin||0)/3+Math.min(3,m.own||0)/3};
 async function work(){
-  if(working)return;working=true;
-  try{while(queue.length){const g=game,p=queue[0],img=await pick(p);if(g!==game)break;queue.shift();if(!img)continue;
-    raws.push(img);if(raws.length>4)raws[raws.length-5]=null;clocks[raws.length-1]=p.clk;snap(img,raws.length-1);take(await vis({t:'push',img}),g)}}
-  catch(e){console.error(e);game.warn='Fehler bei der Erkennung: '+e.message;push()}
-  working=false;ui();
+  if(working)return;working=true;ui();
+  try{while(queue.length){const g=game,p=queue[0],f=await pick(p);if(g!==game)break;if(!f){queue.shift();continue}
+    const ply=raws.length,want=g.bot&&(ply-1)%2===g.bot.side&&g.bot.move&&g.bot.move.ply===ply?g.bot.move.san:undefined;let t=performance.now(),r=await vis({t:'push',img:f.img,expect:want}),img=f.img;note(ply,1,f,r,Math.round(performance.now()-t),num(ply)+'.jpg');logImg(num(ply)+'.jpg',f.img);
+    const last=()=>r.moves[r.moves.length-1]||{};
+    // Unsicher oder regelwidrig: ein zweites Mal hinsehen, mit neuen Bildern
+    if((!last().sure||r.odd&&r.odd.kind||want&&(last().san!==want||last().own<=1.8))&&!queue[1]){const q1=quality(r),odd1=r.odd;r.odd=null;const f2=await pick(p,performance.now()-150,1200);
+      if(g!==game)break;const next=f2&&changed(f.img,f2.img)>.6;if(next){log('zweiter blick verworfen',{ply,c:+changed(f.img,f2.img).toFixed(2)});r.odd=null}
+      if(f2&&!next&&!queue[1]){t=performance.now();const r2=await vis({t:'push',img:f2.img,again:true,expect:want}),nm=num(ply)+'b.jpg';note(ply,2,f2,r2,Math.round(performance.now()-t),nm);logImg(nm,f2.img);
+        if(quality(r2)>=q1){r=r2;img=f2.img}else r=await vis({t:'push',img:f.img,again:true,expect:want});
+        // Alarm nur, wenn beide Blicke dasselbe sagen
+        const a=odd1||{},b=r2.odd||{};r.odd=a.kind&&b.kind&&(a.kind!=='illegal'||b.kind!=='illegal'||a.from===b.from&&a.to===b.to)?(a.kind==='illegal'?a:b):null}}
+    else if(queue[1])r.odd=null;
+    queue.shift();raws.push(img);if(raws.length>4)raws[raws.length-5]=null;clocks[raws.length-1]=p.clk;
+    if(want){                                       // Bot-Zug: steht auf dem Brett, was der Bot wollte?
+      if(last().san===want&&last().own>1.8&&!(r.odd&&r.odd.kind))r=await vis({t:'fix',ply,san:want});
+      else{const o=r.odd||{};g.illegal={ply,kind:'bot',want,seen:o.kind==='illegal'?{piece:o.piece,from:o.from,to:o.to}:last().sure?{san:last().san}:null,none:o.kind==='none',white:ply%2===1};log('bot falsch ausgeführt',{ply,want,gesehen:last().san,odd:o});queue=[]}}
+    else if(r.odd&&r.odd.kind){const o=r.odd;g.illegal={ply,kind:o.kind,from:o.from,to:o.to,piece:o.piece,why:o.why,still:o.tot<.6,white:ply%2===1};log('alarm',{ply,odd:o});queue=[]}
+    take(r,g)}}
+  catch(e){console.error(e);log('error',{m:String(e.stack||e)});game.warn='Fehler bei der Erkennung: '+e.message;queue=[];push()}
+  working=false;ui();think();
 }
 function take(r,g=game){if(g!==game)return;
   g.moves=r.moves.map((m,i)=>({san:m.san,sure:m.sure,fixed:m.fixed,clk:clocks[i+1]??null}));g.fen=r.fen;
   g.alts=[];if(r.alts&&r.alts.length)g.alts[g.moves.length]=r.alts;
-  if(r.shift&&Math.hypot(...r.shift)>9){g.warn='Kamera verrutscht? Tippen zum Ausrichten';g.slip=true}
+  if(r.move>40){g.warn='Kamera verrutscht? Tippen zum Ausrichten';g.slip=true}
+  archive();                                      // nach jedem Zug sichern
   if(r.bad!=null){g.warn='Ab Zug '+((r.bad+1)>>1)+' passt es nicht mehr. Bitte die Zugliste prüfen.';g.slip=false}
   const c=new Chess(r.fen);
-  if(c.isGameOver()&&!g.result&&g.moves.length&&g.moves[g.moves.length-1].sure&&c.isCheckmate()){g.result=c.turn()==='w'?'0-1':'1-0';g.why='Matt';archive()}
-  else if(g.result&&g.why==='Matt'&&!c.isCheckmate()){g.result=null;g.why=''}
+  if(!g.result&&!g.illegal&&g.moves.length&&g.moves[g.moves.length-1].sure&&(c.isStalemate()||c.isInsufficientMaterial())){g.result='1/2-1/2';g.why=c.isStalemate()?'Patt':'Zu wenig Material';rateElo();archive()}
+  if(c.isGameOver()&&!g.result&&!g.illegal&&g.moves.length&&g.moves[g.moves.length-1].sure&&c.isCheckmate()){g.result=c.turn()==='w'?'0-1':'1-0';g.why='Matt';rateElo();log('ende',{result:g.result,why:'Matt',moves:g.moves.map(x=>x.san)});archive()}
+  else if(g.result&&g.why==='Matt'&&!c.isCheckmate()){unrate();g.result=null;g.why=''}
   push();think();
 }
-// Kleine Bilder je Zug merken, damit man Fehlerkennungen später untersuchen kann
-function snap(img,i){const c=canvas(W,H),x=c.getContext('2d'),d=x.createImageData(W,H);for(let i=0;i<W*H;i++){d.data[i*4]=img[i*3];d.data[i*4+1]=img[i*3+1];d.data[i*4+2]=img[i*3+2];d.data[i*4+3]=255}x.putImageData(d,0,0);
-  diag[i]={j:c.toDataURL('image/jpeg',.85),view:act.view,corners:act.corners,info:{elev:act.info.elev,f:act.info.f,hs:act.info.hs,rot:act.info.rot}}}
-function saveDiag(){if(!(window.App&&App.save))return'Speichern geht nur in der App.';return App.save('schach-test-'+new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')+'.json',JSON.stringify({v:2,w:W,h:H,lens,moves:game.moves,images:diag}))}
+async function saveLog(id){id=String(id||game.date);await flushLog();game.note=window.App&&App.saveLog?App.saveLog(id,false):'Speichern geht nur in der App.'}
 
-/* ---------- Livebild fürs iPhone ---------- */
+/* ---------- Livebild fürs zweite Gerät ---------- */
 let sending=false,outl=null,outRev=-1;
 setInterval(async()=>{
   if(sending||!W||performance.now()-viewer>4000||v.readyState<2)return;sending=true;
   try{const k=800/Math.max(W,H),w=Math.round(W*k),h=Math.round(H*k),c=canvas(w,h),x=c.getContext('2d'),q={...view};shot(x,w,h,q);
     let o=null;if(mode==='check'&&cand)o=cand.outline;
+    else if((mode==='empty'||mode==='refill')&&cand)o=mode==='refill'?cand.outline:null;
     else if(mode==='run'&&act&&!working){if(game.fen!==outRev){outRev=game.fen;outl=await vis({t:'outline',fen:game.fen}).catch(()=>null)}o=outl}
     if(o){x.fillStyle='#4dfaff';for(const p of o)x.fillRect((p%W)*k,(p/W|0)*k,1.7,1.7)}
     const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.72));await fetch('/api/frame?role=cam',{method:'POST',body:b,headers:{'X-View':[q.z,q.cx,q.cy].join()}})}
@@ -200,44 +248,96 @@ setInterval(async()=>{
   sending=false;
 },170);
 
-/* ---------- Stockfish ---------- */
-const sf=new Worker('stockfish-19-lite-single.js');let sfReady=false,job=null,line=null;
+/* ---------- Spieler und Elo ---------- */
+const START_ELO=1000;
+/* chess.com: öffentliche Wertung als Startwert übernehmen */
+const CC=[['rapid','Rapid'],['blitz','Blitz'],['bullet','Bullet'],['daily','Fernschach']];
+async function chessCom(m){
+  const user=String(m.user||'').trim().replace(/^@/,''),re={t:'cc',side:m.side,user};let r;
+  try{r=await fetch('/api/chesscom?role=cam&u='+encodeURIComponent(user))}catch(e){return link.send({...re,err:'Das Kamera-Handy ist gerade nicht erreichbar.'})}
+  log('chess.com',{status:r.status});
+  if(r.status!==200)return link.send({...re,err:r.status===404?'Diesen Benutzernamen gibt es auf chess.com nicht.':r.status===503?'Das Kamera-Handy hat gerade kein Internet.':'chess.com antwortet gerade nicht. Versuch es später noch einmal.'});
+  let j={};try{j=await r.json()}catch(e){}
+  const list=CC.map(([k,n])=>{const l=j['chess_'+k]&&j['chess_'+k].last;return l&&Number.isFinite(l.rating)?{kind:n,elo:Math.round(l.rating)}:null}).filter(Boolean);
+  link.send({...re,list,err:list.length?'':'Dieses Konto hat auf chess.com noch keine Wertung.'})}
+function setElo(m){const n=String(m.name||'').trim().slice(0,20),e=Math.round(+m.elo);if(!n||!(e>=100&&e<=4000))return;
+  const P=store.get('players',{});if(m.old&&m.old!==n&&P[m.old]&&!P[m.old].games)delete P[m.old];P[n]={games:0,...P[n],elo:e,cc:{user:String(m.user||'').slice(0,30),kind:String(m.kind||'').slice(0,12),elo:e,at:Date.now()}};store.set('players',P);log('elo von chess.com',{elo:e,kind:m.kind});push()}
+function elo(i){if(game.bot&&game.bot.side===i)return game.bot.elo;const n=game.names[i],p=n&&store.get('players',{})[n];return n?(p?p.elo:START_ELO):null}
+function playerInfo(){return[0,1].map(i=>game.bot&&game.bot.side===i?{name:'Bot',elo:game.bot.elo,bot:true}:{name:game.names[i],elo:elo(i)})}
+/* Übliche Elo-Formel; in den ersten zehn Partien ändert sich die Wertung schneller */
+function rateElo(){const g=game;if(g.rating||!g.result||g.moves.length<4)return;const e=[elo(0),elo(1)];if(e[0]===null||e[1]===null||g.names[0]===g.names[1]&&!g.bot)return;
+  const P=store.get('players',{}),s=g.result==='1-0'?1:g.result==='0-1'?0:.5,out=[null,null];
+  for(const i of[0,1]){if(g.bot&&g.bot.side===i)continue;const n=g.names[i],p=P[n]||{elo:START_ELO,games:0},ex=1/(1+10**((e[1-i]-e[i])/400)),d=Math.round((p.games<10&&!p.cc?40:20)*((i?1-s:s)-ex));
+    P[n]={...p,elo:Math.max(100,p.elo+d),games:p.games+1};out[i]={name:n,from:p.elo,to:P[n].elo}}
+  store.set('players',P);g.rating=out;log('elo',{rating:out})}
+function unrate(){const g=game;if(!g.rating)return;const P=store.get('players',{});for(const r of g.rating)if(r&&P[r.name]){P[r.name].elo-=r.to-r.from;P[r.name].games--}store.set('players',P);g.rating=null}
+
+/* ---------- Stockfish: Analyse und Bot ---------- */
+const sf=new Worker('stockfish-19-lite-single.js');let arch=null,sfReady=false,job=null,line=null,mpv=[];
 sf.onmessage=e=>{const s=String(e.data);
   if(s==='uciok'){sf.postMessage('setoption name Hash value 32');sf.postMessage('isready')}
   if(s==='readyok'){sfReady=true;think()}
   if(!job)return;
   const m=s.match(/^info .*\bscore (cp|mate) (-?\d+)/);if(m&&!/bound/.test(s))line=m[1]==='mate'?{mate:+m[2]}:{cp:+m[2]};
+  if(job.bot){const q=s.match(/\bmultipv (\d+) .*?\bpv (\S+)/);if(q&&line)mpv[q[1]-1]={uci:q[2],v:line.mate!=null?Math.sign(line.mate||-1)*(2000-Math.abs(line.mate)):line.cp}}
+  if(s.startsWith('bestmove')&&job.bot){const j=job,b=s.split(' ')[1];job=null;line=null;if(!j.cancel&&j.g===game)botPlay(j,b);return void think()}
+  if(s.startsWith('bestmove')&&job.cancel){job=null;line=null;return void think()}
   if(s.startsWith('bestmove')){const k=job.fen.split(' ')[1]==='w'?1:-1,b=s.split(' ')[1],l=line||{cp:0},a={best:b==='(none)'?null:b};
     if(l.mate!=null)a.mate=l.mate===0?0:l.mate*k;else a.cp=l.cp*k;
+    if(job.arch){const j=job.arch,L=store.get('games',[]),x=L.find(g=>g.date===j.date);if(x){x.analysis={...x.analysis,[job.fen]:a};store.set('games',L)}j.analysis={...j.analysis,[job.fen]:a};rv.patch(j.date,j.analysis);link.send({t:'arch',date:j.date,analysis:{[job.fen]:a}});job=null;line=null;return void think()}
     if(job.g===game)game.analysis[job.fen]=a;job=null;line=null;pushSoon();if(!think()&&game.result)archive()}};
 sf.onerror=()=>{game.warn='Stockfish startet nicht';push()};sf.postMessage('uci');
-function think(){if(!sfReady||job)return true;if(!game.moves.length)return false;
-  const c=new Chess(),f=[c.fen()];for(const m of game.moves){try{c.move(m.san)}catch(e){break}f.push(c.fen())}
-  const open=f.filter(x=>!game.analysis[x]);if(!open.length)return false;
-  const fen=game.live?open[open.length-1]:open[0];job={fen,g:game};line=null;sf.postMessage('position fen '+fen);sf.postMessage('go movetime 900');return true}
+/* Bot: ab 1320 regelt Stockfish die Stärke selbst, darunter wählen wir absichtlich ungenaue Züge */
+function botNeeded(){const g=game,b=g.bot;if(!b||!g.on||g.result||g.illegal||working||g.moves.length%2!==b.side)return false;
+  const l=g.moves[g.moves.length-1];if(l&&!l.sure)return false;return!(b.move&&b.move.fen===g.fen)}
+const gauss=()=>Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(2*Math.PI*Math.random());
+function weakPick(L,elo,fen){const T=[[400,3],[700,1.45],[950,1],[1140,.6],[1320,.4]],i=elo<700?0:elo<950?1:elo<1140?2:3,a=T[i],b2=T[i+1],t=a[1]+(b2[1]-a[1])*(elo-a[0])/(b2[0]-a[0]),legal=new Chess(fen).moves({verbose:true});
+  if(Math.random()<Math.min(.6,.01+.09*t*t)){const m=legal[Math.random()*legal.length|0];return m.from+m.to+(m.promotion||'')}
+  let b=null;for(const l of L)if(l){const v=Math.max(-1200,Math.min(1200,l.v))+gauss()*(45+300*t**1.3);if(!b||v>b[0])b=[v,l.uci]}return b&&b[1]}
+function botPlay(j,best){const g=game;if(g.fen!==j.fen)return;const u=j.elo<1320&&weakPick(mpv,j.elo,j.fen)||best,c=new Chess(j.fen);let m;
+  try{m=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}catch(e){return}
+  g.bot.move={ply:g.moves.length+1,fen:j.fen,san:m.san,from:m.from,to:m.to,piece:m.piece,white:m.color==='w',captured:m.captured||null,flags:m.flags,promotion:m.promotion||null,ms:Math.max(1000,Math.round(performance.now()-j.t))};
+  log('bot',{ply:g.bot.move.ply,san:m.san,elo:j.elo});push()}
+function think(){if(!sfReady)return true;
+  if(botNeeded()){if(job){if(!job.bot&&!job.cancel){job.cancel=true;sf.postMessage('stop')}return true}
+    const e=game.bot.elo;job={bot:true,fen:game.fen,g:game,elo:e,t:performance.now()};line=null;mpv=[];
+    sf.postMessage('setoption name MultiPV value '+(e<1320?14:1));sf.postMessage('setoption name UCI_LimitStrength value '+(e>=1320));if(e>=1320)sf.postMessage('setoption name UCI_Elo value '+e);
+    sf.postMessage('position fen '+game.fen);sf.postMessage(e<1320?'go depth '+(e<800?4:7):'go movetime 700');return true}
+  if(job)return true;
+  const todo=(moves,an)=>{const c=new Chess(),f=[c.fen()];for(const m of moves){try{c.move(m.san)}catch(e){break}f.push(c.fen())}return f.filter(x=>!an[x])};
+  const run=o=>{job=o;line=null;sf.postMessage('setoption name MultiPV value 1');sf.postMessage('setoption name UCI_LimitStrength value false');sf.postMessage('position fen '+o.fen);sf.postMessage('go movetime 900')};
+  const open=game.moves.length?todo(game.moves,game.analysis):[];
+  if(open.length){run({fen:game.live?open[open.length-1]:open[0],g:game});return true}
+  if(arch){const o=todo(arch.moves,arch.analysis);if(o.length)run({fen:o[0],g:null,arch});else arch=null}   // ältere Partie nachrechnen
+  return false}
 
 /* ---------- Anzeige auf dem Android ---------- */
-let urls=[],showQr=false,touched=performance.now(),dark=false;
-async function getUrls(){try{const u=await(await fetch('/api/urls?role=cam')).json();if(u.join()!==urls.join()){urls=u;ui()}}catch(e){}}
+let urls=[],code='',showQr=false,touched=performance.now(),dark=false;
+async function getUrls(){try{const u=await(await fetch('/api/urls?role=cam')).json();if(u.u.join()!==urls.join()||u.c!==code){urls=u.u;code=u.c;ui()}}catch(e){}}
 getUrls();setInterval(()=>{if(peers<1)getUrls()},3000);
 const touch=()=>{touched=performance.now();setDark(false)};
 function setDark(d){if(d===dark)return;dark=d;$('dark').hidden=!d;if(window.App&&App.dim)App.dim(d)}
 addEventListener('pointerdown',touch,true);
 $('dark').addEventListener('click',e=>e.stopPropagation());
-setInterval(()=>{if(mode==='run'&&peers>0&&!rv.opened&&!document.querySelector('.rv-games')&&performance.now()-touched>8000)setDark(true);else if(peers<1||mode!=='run')setDark(false)},500);
-function btn(t,f,pri){const b=document.createElement('button');b.textContent=t;if(pri)b.className='pri';b.onclick=f;$('btns').append(b)}
+setInterval(()=>{if(mode==='run'&&peers>0&&!rv.opened&&!document.querySelector('.gl')&&performance.now()-touched>8000)setDark(true);else if(peers<1||mode!=='run')setDark(false)},500);
+let btns='';
 function ui(){
-  $('btns').textContent='';let t,x,w=false;const qr=peers<1||showQr;
-  if(qr){t='Mit dem iPhone scannen';x=urls.length?'Beide Handys müssen im selben WLAN sein. Klappt es nicht, schalte am Android den Hotspot ein und verbinde das iPhone damit.':'Kein WLAN gefunden. Verbinde das Android mit dem WLAN oder schalte den Hotspot ein.'}
+  let t,x,w=false;const B=[],qr=peers<1||showQr;
+  if(qr){t='Zweites Gerät verbinden';x=urls.length?'Scanne den Code mit einem Handy oder Tablet. Beide Geräte müssen im selben WLAN sein, sonst schalte hier den Hotspot ein und verbinde das andere Gerät damit.':'Kein WLAN gefunden. Verbinde dieses Handy mit dem WLAN oder schalte den Hotspot ein.'}
   else if(mode==='run'){t=game.result?'Partie beendet':game.on?'Partie läuft':'Bereit';x='Der Bildschirm wird gleich dunkel. Antippen weckt ihn. Die App muss offen bleiben.'}
-  else{t='Verbunden';x='Stell das Handy so hin, dass das ganze Brett zu sehen ist. Alles Weitere machst du am iPhone.'}
-  if(mode==='err'){x=err;w=true;btn('Kamera nochmal starten',()=>startCam(),1)}
-  $('qr').hidden=!qr;const u=urls[0],c=$('qr').querySelector('.code');c.hidden=!u;$('qr').querySelector('code').textContent=urls.join('  ');
-  if(u&&c.dataset.u!==u){c.dataset.u=u;const q=qrcode(0,'M');q.addData(u);q.make();c.innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true})}
+  else{t='Verbunden';x='Stell das Handy so hin, dass das ganze Brett zu sehen ist. Alles Weitere machst du am anderen Gerät.'}
+  if(mode==='err'){x=err;w=true;B.push(['cam','Kamera nochmal starten',1])}
+  $('qr').hidden=!qr;const u=urls[0],c=$('qr').querySelector('.code');c.hidden=!u;$('alt').hidden=!u;
+  if(u&&c.dataset.u!==u+code){c.dataset.u=u+code;const q=qrcode(0,'M');q.addData(u);q.make();c.innerHTML=q.createSvgTag({cellSize:4,margin:0,scalable:true});
+    const a=$('alt'),b=t=>{const e=document.createElement('b');e.textContent=t;return e};a.textContent='';a.append('Laptop oder kein Scanner? Öffne ',b(u.replace(/^http:\/\//,'').replace(/\/\?.*/,'')),' im Browser und gib den Code ',b(code.replace(/(...)(...)/,'$1 $2')),' ein.')}
   $('ti').textContent=t;$('tx').textContent=x;$('tx').className=w?'warn':'';
-  if(peers>0)btn(showQr?'QR-Code ausblenden':'QR-Code zeigen',()=>{showQr=!showQr;ui()});
-  btn('Frühere Partien',()=>GamesList(store.get('games',[]),g=>rv.open(g,0)));
+  if(peers>0)B.push(['qr',showQr?'QR-Code ausblenden':'QR-Code zeigen']);if(game.moves.length)B.push(['now','Partie ansehen']);B.push(['old','Frühere Partien']);
+  const k=JSON.stringify(B);if(k!==btns){btns=k;$('btns').textContent='';for(const [id,l,p] of B){const b=document.createElement('button');b.textContent=l;b.dataset.b=id;if(p)b.className='pri';$('btns').append(b)}}   // nur bei Änderung neu bauen, sonst gehen Tipper verloren
 }
+$('btns').onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.b;
+  if(k==='cam')startCam();if(k==='qr'){showQr=!showQr;ui()}if(k==='now')rv.open(game);if(k==='old')GamesList(store.get('games',[]),store.get('players',{}),g=>g.date===game.date?rv.open(game):rv.open(g,0))};
+// Zurück-Taste: erst offene Ansichten schließen
+window.goBack=()=>{if(rv.opened){rv.close();return true}const g=document.querySelector('.gl');if(g){g.remove();return true}return false};
 ui();startCam();
 </script>
 </body>

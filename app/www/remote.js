@@ -1,4 +1,4 @@
-/* Kamera-Fernsteuerung auf dem iPhone: Livebild, Zoom, Ecken, Helligkeit, Fokus.
+/* Kamera-Fernsteuerung auf dem zweiten Gerät: Livebild, Zoom, Ecken, Helligkeit, Fokus.
    Alle Ecken- und Ansichtskoordinaten beziehen sich auf das ganze Kamerabild bei 1× (0..1). */
 function Remote(opts){
   const el=document.createElement('div');el.className='rm';el.hidden=true;
@@ -56,6 +56,8 @@ function Remote(opts){
       const t=clampV({z,cx:v.cx,cy:v.cy});lv=clampV({z:t.z,cx:a[0]-(c[0]/cv.width-.5)/t.z,cy:a[1]-(c[1]/cv.height-.5)/t.z})}
     else{const dx=(p[0]-g0.p[0][0])/cv.width/v.z,dy=(p[1]-g0.p[0][1])/cv.height/v.z;if(!g0.go&&Math.hypot(p[0]-g0.p[0][0],p[1]-g0.p[0][1])<8*dpr)return;g0.go=true;lv=clampV({z:v.z,cx:v.cx-dx,cy:v.cy-dy})}
     g0.moved=true;sendView();draw();chips()});
+  cv.addEventListener('wheel',e=>{if(!cam||cam.mode!=='align'&&cam.mode!=='check')return;e.preventDefault();const p=pos(e),v=V(),a=toFull(p[0],p[1],v),t=clampV({z:v.z*Math.exp(-e.deltaY*.0015),cx:v.cx,cy:v.cy});
+    lv=clampV({z:t.z,cx:a[0]-(p[0]/cv.width-.5)/t.z,cy:a[1]-(p[1]/cv.height-.5)/t.z});sendView();draw();chips()},{passive:false});
   const up=e=>{if(!ptr.delete(e.pointerId))return;if(drag!=null){drag=null;opts.send({t:'corners',c:corners});draw()}else if(g0&&g0.moved)sendView(true);
     g0=ptr.size?{v:{...V()},p:[...ptr.values()].map(a=>a.slice())}:null};
   cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
@@ -65,17 +67,19 @@ function Remote(opts){
   let btnKey='';
   function ui(){
     if(el.hidden)return;let t='Kamera',m='',c='',B=[];const M=cam&&cam.mode,game=st&&st.on&&!st.result;
-    if(!cam||opts.peers()<1)m='Keine Verbindung zum Android. Ist die App dort offen?';
+    if(!cam||opts.peers()<1)m='Keine Verbindung zum Kamera-Handy. Ist die App dort offen?';
     else if(M==='err'){m=cam.err;c='warn'}
     else if(M==='start')m='Die Kamera startet …';
     else if(M==='busy')m='Rechne …';
     else if(M==='align'){t='Kamera ausrichten';const s=cam.auto==='search';
-      m=cam.err||(s&&!cam.corners?'Suche das Brett … Es muss ganz im Bild sein, '+(game?'mit den Figuren wie im Spiel.':'mit den Figuren in Grundstellung.'):'Zieh die gelben Punkte auf die Ecken der 64 Felder, nicht auf den Holzrand. Mit zwei Fingern zoomst du.');c=cam.err?'warn':'';
+      m=cam.err||(s&&!cam.corners?'Suche das Brett … Es muss ganz im Bild sein, '+(game?'mit den Figuren wie im Spiel.':'mit den Figuren in Grundstellung.'):'Zieh die gelben Punkte auf die Ecken der 64 Felder, nicht auf den Holzrand. Mit zwei Fingern oder dem Mausrad zoomst du.');c=cam.err?'warn':'';
       if(cam.corners)B.push(['apply','Übernehmen',1]);if(!s)B.push(['find','Brett suchen']);else if(!cam.corners)B.push(['hand','Ecken selbst setzen'])}
     else if(M==='check'){t='Passen die blauen Umrisse?';const i=cam.info,e=Math.round(i.elev);
       if(!i.ok){m=game?'Das passt nicht zur Stellung im Spiel. Prüf die Figuren oder die Ecken.':'Das sieht nicht nach Grundstellung aus.';c='warn'}
-      else{m='Blickwinkel '+e+'°'+(e<35?': zu flach. Stell das Android höher.':e<45?': knapp. Steiler wäre sicherer.':': gut.')+(i.contrast<8?' Die dunklen Figuren heben sich kaum ab, mehr Licht hilft.':'');c=e>=45&&i.contrast>=8?'ok':'warn'}
-      B.push(['accept',game?'Weiterspielen':'Weiter zur Uhr',1],['edit','Ecken ändern'])}
+      else{m='Blickwinkel '+e+'°'+(e<35?': zu flach. Stell das Kamera-Handy höher.':e<45?': knapp. Steiler wäre sicherer.':': gut.')+(i.contrast<8&&!game?' Dunkle Figuren und Felder sehen fast gleich aus. Mit einem Bild vom leeren Brett klappt es zuverlässiger.':'');c=e>=45?'ok':'warn'}
+      B.push(['accept',game?'Weiterspielen':'Weiter zur Uhr',1],['edit','Ecken ändern']);if(i.ok&&!game)B.push(['empty','Genauer machen: leeres Brett aufnehmen'])}
+    else if(M==='empty'){t='Leeres Brett aufnehmen';m=cam.err||'Nimm alle Figuren vom Brett. Lass Handy und Brett dabei stehen und nimm die Hände aus dem Bild.';c=cam.err?'warn':'';B.push(['shoot','Aufnehmen',1],['accept','Überspringen'])}
+    else if(M==='refill'){t='Figuren wieder aufstellen';m=game?'Stell die Figuren wieder so hin wie im Spiel, dann geht es weiter.':'Stell die Grundstellung wieder auf. Die blauen Umrisse zeigen, wohin.';c='';B.push(['accept',game?'Weiterspielen':'Weiter zur Uhr',1])}
     else if(M==='run'){t='Livebild';m='Die blauen Umrisse sollten auf den Figuren liegen.';B.push(['close','Zurück zur Uhr',1],['edit','Neu ausrichten'])}
     q('header b').textContent=t;q('.rm-txt').textContent=m;q('.rm-txt').className='rm-txt '+c;
     const k=JSON.stringify(B);if(k!==btnKey){btnKey=k;q('.rm-btns').innerHTML=B.map(b=>`<button data-a="${b[0]}" class="${b[2]?'pri':''}">${b[1]}</button>`).join('')}

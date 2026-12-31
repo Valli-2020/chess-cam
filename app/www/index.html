@@ -67,7 +67,9 @@ h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;
 #presets button{padding:12px 0;border-radius:12px;background:#222225;font-variant-numeric:tabular-nums}
 .grid{display:grid;grid-template-columns:70px 1fr 1fr 1fr;gap:8px;align-items:center;margin-bottom:18px}
 .grid small{color:var(--mut);text-align:center}
-input[type=number],select{width:100%;background:#222225;border:0;border-radius:10px;padding:10px;text-align:center;user-select:text;-webkit-user-select:text}
+.ccrow{display:grid;grid-template-columns:1fr 92px;gap:8px;margin-bottom:8px}.ccrow[hidden],.ccout:empty{display:none}.ccrow input{text-align:left!important;padding-left:14px!important}.ccrow button,.ccout button{background:#222225;border-radius:10px;min-height:44px;padding:8px 12px}.ccout{margin-bottom:10px;font-size:15px;line-height:1.4;color:#c9c9ce}.ccout.bad{color:#e8c14a}.ccout div{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ccout button[aria-pressed=true]{background:#f2f2f0;color:#111;font-weight:600}.ccout+h2{margin-top:18px}
+#elorow{margin-bottom:18px}#elorow[hidden]{display:none}#elorow input{width:100%;height:36px;accent-color:#f2f2f0}#n0:disabled,#n1:disabled{opacity:.5}
+input[type=text],input[type=number],select{width:100%;background:#222225;border:0;border-radius:10px;padding:10px;text-align:center;user-select:text;-webkit-user-select:text}
 .row{display:grid;grid-template-columns:1fr 100px;gap:8px;margin-bottom:22px}
 .actions{display:flex;gap:8px}
 .actions button{flex:1;padding:13px;border-radius:12px;background:#222225}
@@ -75,6 +77,14 @@ input[type=number],select{width:100%;background:#222225;border:0;border-radius:1
 </style>
 <dialog id="dlg">
   <form id="form">
+    <h2>Gegner</h2>
+    <div class="row" style="grid-template-columns:1fr;margin-bottom:10px"><select id="foe" aria-label="Gegner"><option value="">Zwei Spieler</option><option value="1">Bot, ich spiele Weiß</option><option value="0">Bot, ich spiele Schwarz</option></select></div>
+    <div id="elorow" hidden><label for="elo">Stärke des Bots: <b id="elov"></b> Elo</label><input id="elo" type="range" min="400" max="2800" step="50"></div>
+    <h2>Namen für die Elo-Wertung</h2>
+    <div class="row" style="grid-template-columns:1fr 1fr"><input id="n0" type="text" maxlength="20" autocomplete="off" aria-label="Name Weiß"><input id="n1" type="text" maxlength="20" autocomplete="off" aria-label="Name Schwarz"></div>
+    <h2>Elo von chess.com übernehmen</h2>
+    <div class="ccrow"><input id="cc0" type="text" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Benutzername Weiß" aria-label="chess.com-Benutzername Weiß"><button type="button" id="ccb0">Holen</button></div><div class="ccout" id="cco0" aria-live="polite"></div>
+    <div class="ccrow"><input id="cc1" type="text" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Benutzername Schwarz" aria-label="chess.com-Benutzername Schwarz"><button type="button" id="ccb1">Holen</button></div><div class="ccout" id="cco1" aria-live="polite"></div>
     <h2>Schnellwahl (min + s)</h2>
     <div id="presets"></div>
     <h2>Eigene Zeit</h2>
@@ -90,48 +100,116 @@ input[type=number],select{width:100%;background:#222225;border:0;border-radius:1
     </div>
     <h2>Stockfish-Bewertung</h2>
     <div class="row" style="grid-template-columns:1fr"><select id="live" aria-label="Bewertung"><option value="0">Erst nach der Partie zeigen</option><option value="1">Live nach jedem Zug zeigen</option></select></div>
+    <h2>Regelwächter</h2>
+    <div class="row" style="grid-template-columns:1fr"><select id="guard" aria-label="Regelwächter"><option value="1">Bei illegalem Zug Uhr stoppen</option><option value="0">Aus</option></select></div>
     <div class="actions" style="margin-bottom:8px"><button type="button" id="games">Frühere Partien</button></div>
     <div class="actions"><button type="button" id="cancel">Abbrechen</button><button class="primary">Übernehmen</button></div>
   </form>
 </dialog>
+
+<style>#ill h3{font-size:24px;font-weight:600;color:#ff7a7d;margin-bottom:6px}#ill b{display:block;font-size:20px;font-weight:600;margin-bottom:6px}#ill p{font-size:16px;line-height:1.45;color:#c9c9ce;margin-bottom:18px}#ill .actions{flex-direction:column}</style>
+<style>#pair h3{font-size:22px;font-weight:600;margin-bottom:8px}#pair p{font-size:16px;line-height:1.45;color:#c9c9ce;margin-bottom:14px}#pc{width:100%;background:#222225;border:0;border-radius:12px;padding:14px;text-align:center;font-size:28px;letter-spacing:.2em;font-variant-numeric:tabular-nums;margin-bottom:10px;user-select:text;-webkit-user-select:text}#pe{min-height:24px;color:#e8c14a!important}</style>
+<dialog id="pair"><form id="pform"><h3>Mit dem Kamera-Handy verbinden</h3><p>Scanne den QR-Code in der App oder tippe den sechsstelligen Code ein, der darunter steht.</p><input id="pc" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Sechsstelliger Code"><p id="pe" aria-live="polite"></p><div class="actions"><button type="button" id="px">Ohne Kamera</button><button class="primary">Verbinden</button></div></form></dialog>
+<dialog id="ill"><h3 id="ill-t"></h3><b id="ill-m"></b><p id="ill-w"></p><div class="actions"><button id="ill-u" class="primary">Zug zurückgenommen</button><button id="ill-l">Zug war legal</button></div></dialog>
 
 <script src="chess.js"></script>
 <script src="vision.js"></script>
 <script src="link.js"></script>
 <script src="remote.js"></script>
 <script src="review.js"></script>
+<script src="bot.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const sides=[$('s0'),$('s1')],dlg=$('dlg');
-let cfg={t:[300,300],inc:3,mode:'fischer',sound:true,live:false};
+let cfg={t:[300,300],inc:3,mode:'fischer',sound:true,live:false,guard:true,bot:null,elo:1200,names:['',''],cc:['','']};
 try{Object.assign(cfg,JSON.parse(localStorage.getItem('chessclock'))||{})}catch(e){}
 const save=()=>{try{localStorage.setItem('chessclock',JSON.stringify(cfg))}catch(e){}};
 
 // active: Seite, deren Uhr läuft bzw. nach der Pause läuft
-let rem,moves,active,running,over,last,used,audio,lock;
+let rem,moves,active,running,over,last,used,audio,lock,hist=[];
 // Verbindung zur Kamera; ohne Kamera läuft die Uhr ganz normal
 let st=null,peers=0;
 const key=(()=>{const k=new URLSearchParams(location.search).get('k');try{if(k)localStorage.setItem('chessclock-key',k);return k||localStorage.getItem('chessclock-key')||''}catch(e){return k||''}})();
 let skipped=false;   // Ausrichten weggetippt: ohne Kamera spielen
+/* Ohne QR-Scan verbinden: Zahlencode vom Kamera-Handy eintippen */
+function pair(){const d=$('pair');if(d.open)return;d.showModal();$('pc').focus()}
+$('pform').onsubmit=async e=>{e.preventDefault();const c=$('pc').value.replace(/\D/g,''),o=$('pe');if(c.length!==6){o.textContent='Der Code hat sechs Ziffern.';return}
+  o.textContent='Verbinde …';try{const r=await fetch('/api/pair?c='+c);if(r.status===200){location.href='/?k='+encodeURIComponent(await r.text());return}o.textContent=r.status===429?'Zu viele Versuche. Warte eine Minute.':'Der Code stimmt nicht. Schau noch einmal auf das Kamera-Handy.'}catch(x){o.textContent='Keine Verbindung zum Kamera-Handy.'}};
+$('pc').oninput=()=>$('pe').textContent='';$('px').onclick=()=>$('pair').close();
 const link=Link('clock',key,m=>{
   if(m.t==='hello'){link.send({t:'sync'});return}
-  if(m.t==='games'){GamesList(m.list,g=>rv.open(g,0));return}
+  if(m.t==='cc'){ccShow(m);return}
+  if(m.t==='arch'){rv.patch(m.date,m.analysis);return}
+  if(m.t==='games'){GamesList(m.list,m.players,g=>st&&g.date===st.date?rv.open(st):rv.open(g,0));return}
   if(m.t!=='state')return;
-  st=m;
+  st=m;adopt();
   if(m.result&&!over&&active!==null){sync();running=false;over=true;wake(false);beep(440,.5)}
-  rv.update(st);rm.update(st);if(rem)render();
+  alarm();rv.update(st);rm.update(st);if(rem)render();botStep();
   if(!st.ready&&!skipped&&!running&&!rv.opened&&!dlg.open)rm.open();
-},p=>{const c=p!==peers;peers=p;if(c)rm.refresh();if(rem)render()});
+},p=>{const c=p!==peers;peers=p;if(p===-2&&c)pair();if(c)rm.refresh();if(rem)render()});
 const send=m=>link.send(m);
-const rv=Review({send,visible:s=>s.live||!!s.result||!!s.archived});
-const rm=Remote({send,key,peers:()=>peers,onclose(){skipped=true;if(rem)render()}});
+/* Anderes Gerät übernimmt mitten in der Partie: Uhrstand aus den erkannten Zügen herstellen */
+let joined=false,gid=0;
+function adopt(){
+  const n=st.moves.length,was=gid;gid=st.date;if(joined||!rem)return;joined=true;
+  if(!st.on||!n||st.result||running||!(active===null||was&&was!==st.date))return;
+  moves=[(n+1)>>1,n>>1];active=n%2;used=0;over=false;hist=[];
+  st.moves.forEach((m,i)=>{if(m.clk!=null)rem[i%2]=m.clk});
+  cfg.bot=st.bot?st.bot.side:null;if(st.bot)cfg.elo=st.bot.elo;if(st.names)cfg.names=st.names.slice();save();keep();
+}
+const rv=Review({send,key,visible:s=>s.live||!!s.result||!!s.archived,onclose:()=>botStep()});
+const bp=BotPanel({onclose(){seen='';render()}});
+const rm=Remote({send,key,peers:()=>peers,onclose(){skipped=true;botStep();if(rem)render()}});
 
+/* Bot: seine Uhr zählt nur die Rechenzeit. Während du für ihn ziehst, läuft keine Uhr. */
+const setupMsg=()=>({live:cfg.live,bot:cfg.bot,elo:cfg.elo,names:cfg.names});
+const botTurn=()=>cfg.bot!==null&&active===cfg.bot&&!over;
+let billed='';
+function botStep(force){force=force===true;
+  const b=st&&st.bot,m=b&&b.move,n=moves?moves[0]+moves[1]:0;
+  if(!rem||!botTurn()||running||!st||st.illegal||st.result||!b){bp.hide();return}
+  const l=st.moves[st.moves.length-1],flip=cfg.bot===0;
+  if(st.moves.length===n&&l&&!l.sure){const A=annotate(st),a=A.moves[n-1];if(a)bp.ask(A.fens[n-1],{san:a.san,from:a.uci.slice(0,2),to:a.uci.slice(2,4)},flip,()=>{send({t:'fix',ply:n,san:a.san});bp.hide()},()=>{bp.hide();openGame(n,true)},force);return}
+  if(!m||m.ply!==n+1||st.moves.length!==n){bp.hide();return}
+  const id=st.date+'/'+m.ply+m.san;if(billed!==id){billed=id;rem[cfg.bot]=Math.max(1000,rem[cfg.bot]-m.ms);beep(700,.08);render()}
+  bp.move(m,b.elo,flip,botDone,()=>{bp.hide();openGame(n,true)},force);
+}
+function botDone(){
+  const i=cfg.bot;if(!botTurn())return;bp.hide();hist[moves[0]+moves[1]+1]={rem:rem.slice(),moves:moves.slice(),active:i,used:0};
+  if(cfg.mode==='fischer')rem[i]+=cfg.inc*1000;moves[i]++;active=1-i;used=0;send({t:'press',side:i,clk:Math.round(rem[i])});run();keep();render();
+}
+/* Illegaler Zug: Uhr stoppen, warnen, zurücknehmen oder Erkennung korrigieren */
+const NAME={p:'Bauer',n:'Springer',b:'Läufer',r:'Turm',q:'Dame',k:'König'};let alarmed='';
+function alarm(){
+  const a=st.illegal,d=$('ill');if(!a){alarmed='';if(d.open)d.close();return}
+  const id=st.date+'/'+a.ply;if(alarmed===id)return;alarmed=id;
+  if(!cfg.guard&&a.kind!=='bot'){send({t:'legal'});return}
+  if(running)toggle();[0,.22,.44].forEach(t=>setTimeout(()=>beep(300,.16),t*1000));
+  const n=a.piece?NAME[a.piece.toLowerCase()]:'',ill=a.kind==='illegal';
+  $('ill-t').textContent=ill?'Illegaler Zug':a.still?'Keine Figur bewegt?':'Das passt zu keinem erlaubten Zug';
+  $('ill-m').textContent=ill?(a.white?'Weiß':'Schwarz')+': '+n+' '+a.from+' – '+a.to:'';$('ill-m').hidden=!ill;
+  $('ill-w').textContent=!ill?(a.still?'Die Uhr wurde gedrückt, aber auf dem Brett hat sich nichts verändert.':'Vielleicht wurde mehr als eine Figur bewegt oder eine Figur ist verrutscht.')
+    :a.why==='color'?(a.white?'Weiß':'Schwarz')+' war am Zug, bewegt wurde aber eine '+(a.white?'schwarze':'weiße')+' Figur.'
+    :a.why==='check'?'Der König steht im Schach und dieser Zug wehrt es nicht ab.':a.why==='pin'?'Danach stünde der eigene König im Schach.':a.why==='castle'?'Die Rochade ist hier nicht erlaubt.'
+    :'So darf '+(a.piece.toLowerCase()==='q'?'die ':'der ')+n+' hier nicht ziehen.';
+  $('ill-u').textContent=!ill&&a.still?'Zug wird nachgeholt':'Zug zurückgenommen';
+  $('ill-l').textContent='Zug war legal';
+  if(a.kind==='bot'){$('ill-t').textContent='Das ist nicht der Bot-Zug';$('ill-m').hidden=false;$('ill-m').textContent='Der Bot wollte '+DE(a.want);
+    $('ill-w').textContent=a.seen?'Auf dem Brett sehe ich '+(a.seen.san?DE(a.seen.san):NAME[a.seen.piece.toLowerCase()]+' '+a.seen.from+' – '+a.seen.to)+'. Stell die Figuren zurück und führ den Zug noch einmal aus.':a.none?'Auf dem Brett hat sich nichts verändert, oder der Zug passt nicht.':'Ich konnte den Zug nicht sicher erkennen. Schau kurz nach, ob alles richtig steht.';
+    $('ill-u').textContent='Ich stelle es zurück';$('ill-l').textContent='Steht richtig'}
+  if(rv.opened||rm.opened||dlg.open)return;bp.hide();d.showModal();
+}
+function undoMove(){
+  const a=st&&st.illegal,h=a&&hist[a.ply];$('ill').close();if(!a)return;
+  if(h){rem=h.rem.slice();moves=h.moves.slice();active=h.active;used=h.used}else{active=a.white?0:1;moves[active]=Math.max(0,moves[active]-1)}
+  running=false;st.illegal=null;send({t:'undo'});keep();render();botStep();
+}
 function reset(){
   if(st)st={...st,moves:[],alts:[],analysis:{},result:null,warn:'',why:'',live:cfg.live};rem=cfg.t.map(s=>s*1000);moves=[0,0];active=null;running=false;over=false;used=0;
   wake(false);keep();render();
 }
 // Stand merken, damit ein Neuladen der Seite die Partie nicht löscht
-function keep(){try{localStorage.setItem('chessclock-run',JSON.stringify({rem,moves,active,over,at:Date.now()}))}catch(e){}}
+function keep(){try{localStorage.setItem('chessclock-run',JSON.stringify({rem,moves,active,over,gid,at:Date.now()}))}catch(e){}}
 function beep(f=600,d=.04){
   if(!cfg.sound)return;
   try{
@@ -161,21 +239,25 @@ function sync(){
 }
 function press(i){
   if(over)return;
+  if($('ill').open)return;
   sync();if(over)return render();
-  if(active===null){active=0;send({t:'begin'});run()}             // Weiß zieht immer zuerst
+  if(active!==null&&botTurn()){if(i===active&&bp.opened)return;return botStep(true)}
+  if(active===null){active=0;send({t:'begin'});if(botTurn()){beep();wake(true);keep()}else run()}             // Weiß zieht immer zuerst
   else if(!running){run()}
   else if(i===active){
+    hist[moves[0]+moves[1]+1]={rem:rem.slice(),moves:moves.slice(),active:i,used};   // für zurückgenommene Züge
     if(cfg.mode==='fischer')rem[i]+=cfg.inc*1000;
     if(cfg.mode==='bronstein')rem[i]+=Math.min(used,cfg.inc*1000);
-    moves[i]++;active=1-i;used=0;beep();send({t:'press',side:i,clk:Math.round(rem[i])});keep();
+    moves[i]++;active=1-i;used=0;beep();send({t:'press',side:i,clk:Math.round(rem[i])});if(botTurn())running=false;keep();
   }
   render();
 }
 function run(){running=true;last=performance.now();wake(true);beep()}
 function toggle(){
   if(over)return;
+  if(active!==null&&botTurn())return botStep(true);
   if(running){sync();running=false;wake(false);keep()}
-  else{if(active===null){active=0;send({t:'begin'})}run()}
+  else{if(active===null){active=0;send({t:'begin'});if(botTurn()){wake(true);keep();return render()}}run()}
   render();
 }
 function fmt(ms){
@@ -194,6 +276,7 @@ function render(){
     el.classList.toggle('low',rem[i]<20000&&cfg.t[i]>30&&rem[i]>0);
     el.classList.toggle('flag',over&&rem[i]===0);
     el.querySelector('.moves').textContent='Züge '+moves[i];
+    const pl=st&&st.players&&st.players[i],nm=(cfg.bot===i?'Bot':cfg.names[i]||(i?'Schwarz':'Weiß'))+(cfg.bot===i?' · '+cfg.elo:pl&&pl.elo&&pl.name===cfg.names[i]?' · '+pl.elo:'');const me=el.querySelector('.meta span');if(me.textContent!==nm)me.textContent=nm;
   });
   info();
   if(pauseShown!==running)$('pause').innerHTML=ico((pauseShown=running)?'<path d="M9 5v14M15 5v14"/>':'<path d="M8 5l11 7-11 7z"/>');
@@ -203,7 +286,7 @@ function render(){
 let seen='';
 function info(){
   const g=$('game'),s=peers>0&&st?(st.ready?'ok':'setup'):'off';if(g.dataset.s!==s)g.dataset.s=s;
-  const key=JSON.stringify([st&&st.rev,peers,over,running,active]);if(key===seen)return;seen=key;
+  const key=JSON.stringify([st&&st.rev,peers,over,running,active,moves,bp.opened]);if(key===seen)return;seen=key;
   const A=st?annotate(st):null,show=st&&(st.live||st.result),N=A?A.moves.length:0;
   sides.forEach((el,i)=>{let m=null;for(let k=N-1;k>=0&&!m;k--)if(A.moves[k].white===!i)m=A.moves[k];
     const v=el.querySelector('.mv');v.textContent=m?DE(m.san)+(m.sure?'':' ?')+' ':'';
@@ -211,36 +294,55 @@ function info(){
     const d=A?material(A.fens[N]).diff*(i?-1:1):0;el.querySelector('.mat').textContent=d>0?'+'+d:'';});
   const e=A&&A.an[A.fens[N]];$('ev').hidden=!show||!e;if(show&&e)$('ev').firstChild.style.width=(e.mate===0?(N%2?100:0):WIN(e.cp,e.mate))+'%';
   let t='';if(st){const u=A.moves.findIndex(m=>!m.sure);if(st.ready)skipped=false;
-    if(st.warn)t=st.warn;else if(u>=0)t='War Zug '+((u+2)>>1)+' wirklich '+DE(A.moves[u].san)+'? Tippen zum Prüfen';
+    if(st.illegal&&cfg.guard)t='Illegaler Zug? Tippen zum Klären';else if(st.warn)t=st.warn;else if(u>=0)t='War Zug '+((u+2)>>1)+' wirklich '+DE(A.moves[u].san)+'? Tippen zum Prüfen';
     else if(st.result&&N)t=(st.why?st.why+'. ':'')+'Analyse ansehen';else if(peers>0&&!st.ready)t='Kamera noch nicht ausgerichtet';}
-  if(peers===-2)t='Bitte den QR-Code auf dem Android neu scannen';
+  if(botTurn()&&active!==null&&!bp.opened&&!(st&&(st.illegal||st.result)))t=st&&st.ready&&peers>0?(st.moves.length<moves[0]+moves[1]?'Erkenne deinen Zug …':st.bot&&st.bot.move&&st.bot.move.ply===moves[0]+moves[1]+1?'Bot-Zug ansehen':!st.moves.length||st.moves.at(-1).sure?'Bot denkt …':'Deinen Zug bestätigen'):'Für den Bot brauche ich die Kamera';
+  if(peers===-2)t='Nicht verbunden. Tippen, um den Code einzugeben';
   $('msg').hidden=!t;$('msg').textContent=t;
 }
 function openGame(ply,fix){if(!st){st={moves:[],live:cfg.live,alts:[],analysis:{}}}if(running)toggle();rv.open(st,ply,fix)}
 $('game').onclick=()=>openGame();
 $('cam').onclick=()=>{if(running)toggle();rm.open()};
 $('games').onclick=()=>{dlg.close();send({t:'games'})};
-$('msg').onclick=()=>{if(!st)return;if(!st.warn&&!st.ready&&peers>0||st.slip){if(st.slip){st.warn='';st.slip=false;send({t:'ack'})}$('cam').onclick();return}const u=st.moves.findIndex(m=>!m.sure);if(st.warn){st.warn='';seen='';send({t:'ack'});return}u>=0?openGame(u+1,true):openGame()};
+$('msg').onclick=()=>{if(peers===-2)return pair();if(!st)return;if(active!==null&&botTurn()&&!st.illegal&&!st.result&&!st.warn&&st.ready){botStep(true);return}if(st.illegal){if(!$('ill').open)$('ill').showModal();return}if(!st.warn&&!st.ready&&peers>0||st.slip){if(st.slip){st.warn='';st.slip=false;send({t:'ack'})}$('cam').onclick();return}const u=st.moves.findIndex(m=>!m.sure);if(st.warn){st.warn='';seen='';send({t:'ack'});return}u>=0?openGame(u+1,true):openGame()};
 
 // pointerdown reagiert schneller als click
 sides.forEach((el,i)=>{
   el.addEventListener('pointerdown',e=>{e.preventDefault();press(i)});
   el.addEventListener('click',e=>{if(e.detail===0)press(i)});
 });
+$('ill-u').onclick=undoMove;
+$('ill-l').onclick=()=>{const a=st.illegal;$('ill').close();if(!a)return;if(a.kind==='bot'){send({t:'botok'});st.illegal=null;if(!running)toggle();return}send({t:'legal'});st.illegal=null;openGame(a.ply,true)};
+$('ill').addEventListener('cancel',e=>e.preventDefault());
 $('pause').onclick=toggle;
-const fresh=()=>{reset();send({t:'new',live:cfg.live})};
+const fresh=()=>{bp.reset();reset();send({t:'new',cfg:setupMsg()})};
 $('reset').onclick=()=>{sync();if(running)toggle();else fresh()};   // läuft die Partie: erst pausieren
 $('sound').onclick=()=>{cfg.sound=!cfg.sound;save();render()};
 $('full').onclick=()=>{try{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();p&&p.catch(()=>{})}catch(e){}};
 
 const fill=()=>{
   cfg.t.forEach((s,i)=>{$('h'+i).value=Math.floor(s/3600);$('m'+i).value=Math.floor(s/60)%60;$('c'+i).value=s%60});
-  $('inc').value=cfg.inc;$('mode').value=cfg.mode;$('live').value=cfg.live?'1':'0';
+  $('inc').value=cfg.inc;$('mode').value=cfg.mode;$('live').value=cfg.live?'1':'0';$('guard').value=cfg.guard?'1':'0';$('foe').value=cfg.bot===null?'':String(cfg.bot);$('elo').value=cfg.elo;[0,1].forEach(i=>{$('n'+i).value=cfg.names[i];$('cc'+i).value=(cfg.cc=cfg.cc||['',''])[i]||'';$('cco'+i).textContent=''});foe();
 };
 if(!document.documentElement.requestFullscreen)$('full').style.display='none';   // iPhone
 $('settings').onclick=()=>{if(running)toggle();fill();dlg.showModal()};
-$('cancel').onclick=()=>dlg.close();
-function apply(){cfg.live=$('live').value==='1';save();dlg.close();fresh()}
+const foe=()=>{const v=$('foe').value;$('elorow').hidden=v==='';$('elov').textContent=$('elo').value;[0,1].forEach(i=>{const b=v===String(i);$('n'+i).disabled=b;$('n'+i).placeholder=b?'Bot':i?'Schwarz':'Weiß';$('ccb'+i).parentElement.hidden=b;if(b)$('cco'+i).textContent=''})};
+/* chess.com-Wertung holen: beste passende wird gleich übernommen, die anderen kann man antippen */
+let ccWait=[0,0],ccPick=[null,null];
+[0,1].forEach(i=>{const go=()=>{const u=$('cc'+i).value.trim().replace(/^@/,'');if(!u)return;const o=$('cco'+i);o.className='ccout';
+    if(peers<1){o.className='ccout bad';o.textContent='Dafür muss das Kamera-Handy verbunden sein.';return}
+    o.textContent='Frage chess.com …';send({t:'cc',side:i,user:u});clearTimeout(ccWait[i]);ccWait[i]=setTimeout(()=>{o.className='ccout bad';o.textContent='Keine Antwort. Hat das Kamera-Handy Internet?'},22000)};
+  $('ccb'+i).onclick=go;$('cc'+i).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go()}})});
+function ccShow(m){const i=m.side===1?1:0,o=$('cco'+i);clearTimeout(ccWait[i]);if($('cc'+i).value.trim().replace(/^@/,'').toLowerCase()!==String(m.user).toLowerCase())return;
+  if(m.err){o.className='ccout bad';o.textContent=m.err;return}
+  if(!$('n'+i).value.trim())$('n'+i).value=m.user.slice(0,20);cfg.cc[i]=m.user;save();
+  const pick=x=>{const n=$('n'+i).value.trim()||m.user.slice(0,20);ccPick[i]={t:'ccset',name:n,user:m.user,kind:x.kind,elo:x.elo};send(ccPick[i]);o.className='ccout';o.textContent=n+' startet mit '+x.elo+' ('+x.kind+').';
+    if(m.list.length>1){const d=document.createElement('div');for(const y of m.list){const b=document.createElement('button');b.type='button';b.textContent=y.kind+' '+y.elo;b.setAttribute('aria-pressed',y===x);b.onclick=()=>pick(y);d.append(b)}o.append(d)}};
+  pick(m.list[0])}
+
+$('foe').onchange=$('elo').oninput=foe;
+$('cancel').onclick=()=>{ccPick=[null,null];dlg.close()};
+function apply(){cfg.live=$('live').value==='1';cfg.guard=$('guard').value==='1';cfg.bot=$('foe').value===''?null:+$('foe').value;cfg.elo=+$('elo').value;cfg.names=[0,1].map(i=>$('n'+i).value.trim());ccPick.forEach((p,i)=>{if(p&&cfg.names[i]&&cfg.names[i]!==p.name&&cfg.bot!==i)send({...p,name:cfg.names[i],old:p.name})});ccPick=[null,null];save();dlg.close();fresh()}
 [[1,0],[2,1],[3,0],[3,2],[5,0],[5,3],[10,0],[15,10],[30,0]].forEach(([m,i])=>{
   const b=document.createElement('button');b.type='button';b.textContent=`${m} + ${i}`;
   b.onclick=()=>{cfg.t=[m*60,m*60];cfg.inc=i;cfg.mode='fischer';apply()};
@@ -253,7 +355,7 @@ $('form').onsubmit=e=>{
   cfg.inc=n('inc',180);cfg.mode=$('mode').value;apply();
 };
 addEventListener('keydown',e=>{
-  if(dlg.open||rv.opened||rm.opened||e.repeat)return;
+  if(dlg.open||rv.opened||rm.opened||$('ill').open||$('pair').open||bp.opened||e.repeat)return;
   if(e.code==='Space'){e.preventDefault();if(running)press(active);else toggle()}
   if(e.code==='KeyP')toggle();
   if(e.code==='KeyR')fresh();
@@ -262,8 +364,8 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running)w
 
 let old=null;try{old=JSON.parse(localStorage.getItem('chessclock-run'))}catch(e){}
 reset();
-if(old&&old.active!=null&&!old.over&&Date.now()-old.at<3*3600e3){rem=old.rem;moves=old.moves;active=old.active;keep()}
-else send({t:'init',live:cfg.live});
+if(old&&old.active!=null&&!old.over&&Date.now()-old.at<3*3600e3){rem=old.rem;moves=old.moves;active=old.active;gid=old.gid||0;keep()}
+else send({t:'init',cfg:setupMsg()});
 addEventListener('pagehide',()=>{sync();if(running)keep()});
 function tick(){sync();render();requestAnimationFrame(tick)}
 tick();

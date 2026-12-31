@@ -1,0 +1,9 @@
+// Bots verschiedener Stärke gegeneinander spielen lassen (gleiche Regeln wie in cam.html)
+const {spawn}=require('child_process'),{Chess}=require('../www/chess.js');
+const p=spawn('node',[__dirname+'/../www/stockfish-19-lite-single.js']);let buf='',on=()=>{};p.stdout.on('data',d=>{buf+=d;let i;while((i=buf.indexOf('\n'))>=0){on(buf.slice(0,i).trim());buf=buf.slice(i+1)}});const S=s=>p.stdin.write(s+'\n');
+const src=require('fs').readFileSync(__dirname+'/../www/cam.html','utf8'),g=n=>src.match(new RegExp('(const gauss=.*;|function '+n+'[\\s\\S]*?\\n(?=function|const))'))[0];
+eval(src.match(/const gauss=.*;/)[0].replace('const ','var ')+src.slice(src.indexOf('function weakPick('),src.indexOf('function botPlay(')));
+const move=(fen,e)=>new Promise(r=>{let line=null,mpv=[];on=s=>{const m=s.match(/\bscore (cp|mate) (-?\d+)/);if(m)line=m[1]==='mate'?{mate:+m[2]}:{cp:+m[2]};const q=s.match(/\bmultipv (\d+) .*?\bpv (\S+)/);if(q&&line)mpv[q[1]-1]={uci:q[2],v:line.mate!=null?Math.sign(line.mate||-1)*(2000-Math.abs(line.mate)):line.cp};
+  if(s.startsWith('bestmove'))r(e<1320&&weakPick(mpv,e,fen)||s.split(' ')[1])};S('setoption name MultiPV value '+(e<1320?14:1));S('setoption name UCI_LimitStrength value '+(e>=1320));if(e>=1320)S('setoption name UCI_Elo value '+e);S('position fen '+fen);S(e<1320?'go depth '+(e<800?4:7):'go movetime 60')});
+(async()=>{S('uci');for(const [a,b,N] of [[400,700,30],[700,1000,30],[1000,1320,24]]){let pt=0;for(let i=0;i<N;i++){const c=new Chess();let n=0;while(!c.isGameOver()&&n++<160){const w=c.turn()==='w',e=w===(i%2===0)?a:b,u=await move(c.fen(),e);c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]})}
+  if(c.isCheckmate())pt+=(c.turn()==='b')===(i%2===0)?1:0;else pt+=.5}const s=Math.min(.97,Math.max(.03,pt/N));console.log(a,'gegen',b,'Punkte',pt+'/'+N,'gemessener Abstand ~',Math.round(-400*Math.log10(1/s-1)),'Soll',a-b)}process.exit()})();

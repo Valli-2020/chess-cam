@@ -9,3 +9,12 @@ app/b/
 app/out/
 *.apk
 *.idsig
+
+# Generated test data
+app/test/three
+app/test/www
+app/test/real/*.png
+app/test/real/*.rgba
+app/test/fr/*.ppm
+app/test/*.png
+!app/test/warp.png

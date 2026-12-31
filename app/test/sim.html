@@ -1,0 +1,44 @@
+<canvas id=c></canvas><script src="www/chess.js"></script><script src="www/vision.js"></script><script src="www/find.js"></script>
+<script type=module>
+import * as T from './three/three.module.js';
+const W=480,H=640,cv=document.getElementById('c'),R=new T.WebGLRenderer({canvas:cv,antialias:true,preserveDrawingBuffer:true});R.setSize(W,H,false);R.shadowMap.enabled=true;
+let seed=1;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32},rn=()=>rnd()+rnd()+rnd()-1.5;
+const im=new Image();im.src='warp.png';await im.decode();
+const tx=document.createElement('canvas');tx.width=tx.height=1000;const g=tx.getContext('2d');g.fillStyle='#4a2a20';g.fillRect(0,0,1000,1000);
+for(let r=0;r<8;r++)g.drawImage(im,0,200+(r%4)*100,800,100,100,100+r*100,800,100);
+const tex=new T.CanvasTexture(tx);tex.colorSpace=T.SRGBColorSpace;
+const HT={p:.95,r:1.3,n:1.35,b:1.55,q:1.75,k:2.1},mats={w:new T.MeshPhongMaterial({color:0xd8ab62,shininess:60,specular:0x555555}),b:new T.MeshPhongMaterial({color:0x5a2420,shininess:60,specular:0x444444})};
+function mesh(ch){const t=ch.toLowerCase(),h=HT[t],k=t==='p'?.9:1,pr=[[.30,0],[.30,.12],[.25,.16],[.27,.3],[.14,.42],[.14,.6],[.24,.72],[.24,.86],[.15,.96],[.02,1]].map(([r,y])=>new T.Vector2(r*k,y*h));
+ const m=new T.Mesh(new T.LatheGeometry(pr,20),mats[ch===t?'b':'w']);m.castShadow=m.receiveShadow=true;m.rotation.x=Math.PI/2;const o=new T.Group();o.add(m);if(t==='n')m.scale.z=.6;return o}
+const cache={};
+function scene(){const s=new T.Scene();s.background=new T.Color(0xb0a070);const b=new T.Mesh(new T.PlaneGeometry(10,10),new T.MeshPhongMaterial({map:tex,shininess:30,specular:0x222222}));b.position.set(4,4,0);b.receiveShadow=true;s.add(b);
+ s.add(new T.AmbientLight(0xffffff,1.1));const l=new T.DirectionalLight(0xfff2dd,1.7);l.position.set(-3,9,10);l.target.position.set(4,4,0);l.castShadow=true;l.shadow.mapSize.set(1024,1024);Object.assign(l.shadow.camera,{left:-9,right:9,top:9,bottom:-9,far:40});l.shadow.radius=4;s.add(l,l.target);return{s,l}}
+function cam(el,az){const f=.78*640,c=new T.PerspectiveCamera(2*Math.atan(H/2/f)*180/Math.PI,W/H,.1,100);let d=8;
+ for(;d<60;d+=.3){place(c,el,az,d);if([[0,0],[8,0],[8,8],[0,8]].every(p=>{const v=new T.Vector3(p[0],p[1],0).project(c),u=new T.Vector3(p[0],p[1],1.9).project(c);return[v,u].every(q=>Math.abs(q.x)<.95&&Math.abs(q.y)<.95)}))break}return[c,d]}
+function place(c,el,az,d,j=0){const e=el*Math.PI/180,a=az*Math.PI/180;c.up.set(0,0,1);if(el>89)c.up.set(-Math.cos(a),-Math.sin(a),0);c.position.set(4+d*Math.cos(e)*Math.cos(a)+j*rn(),4+d*Math.cos(e)*Math.sin(a)+j*rn(),d*Math.sin(e));c.lookAt(4,4,0);c.updateMatrixWorld();c.updateProjectionMatrix()}
+const GAMES={opera:'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#',
+immortal:'e4 e5 f4 exf4 Bc4 Qh4+ Kf1 b5 Bxb5 Nf6 Nf3 Qh6 d3 Nh5 Nh4 Qg5 Nf5 c6 g4 Nf6 Rg1 cxb5 h4 Qg6 h5 Qg5 Qf3 Ng8 Bxf4 Qf6 Nc3 Bc5 Nd5 Qxb2 Bd6 Bxg1 e5 Qxa1+ Ke2 Na6 Nxg7+ Kd8 Qf6+ Nxf6 Be7#'};
+function randomGame(n){const c=new Chess(),o=[];while(o.length<n&&!c.isGameOver()){const m=c.moves({verbose:true}),cap=m.filter(x=>x.captured||x.san[0]==='O'),p=(cap.length&&rnd()<.35?cap:m);const x=p[rnd()*p.length|0];if(x.promotion&&x.promotion!=='q')continue;c.move(x.san);o.push(x.san)}return o}
+window.game=(name,el,az,o={})=>{
+ seed=o.seed||7;const mv=name==='random'?randomGame(o.n||60):GAMES[name].split(' '),{s,l}=scene(),[c,d]=cam(el,az),ch=new Chess();
+ const pcs={};const put=(sq,x)=>{const m=mesh(x),J=o.jit??.09;m.position.set(sq%8+.5+rn()*J,(sq>>3)+.5+rn()*J,0);m.rotation.z=rnd()*6;pcs[sq]={m,x};s.add(m)};
+ const set=f=>{const b=Vision.boardOf(f);for(let i=0;i<64;i++){if(pcs[i]&&pcs[i].x!==b[i]){s.remove(pcs[i].m);delete pcs[i]}if(b[i]&&!pcs[i])put(i,b[i])}};
+ const v=new Vision(W,H),gl=R.getContext(),buf=new Uint8Array(W*H*4);
+ const shot=k=>{place(c,el,az,d,k?(o.shake??.02):0);l.intensity=1.7*(1+(o.light??.06)*rn());R.render(s,c);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+  const im=new Uint8ClampedArray(W*H*4),sx=rnd()*W,sy=rnd()*H,g=1+.05*rn();for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,q=((H-1-y)*W+x)*4,sh=g*(1-(o.shadow??.18)*Math.exp(-((x-sx)**2+(y-sy)**2)/2/110**2)),n=(Math.random()+Math.random()-1)*(o.noise??9);for(let k=0;k<3;k++)im[i+k]=buf[q+k]*sh+n}
+  if(k&&rnd()<(o.hand||0)){const side=rnd()<.5,y0=H*(.35+.3*rnd()),len=W*(.25+.3*rnd());for(let y=y0|0;y<y0+45;y++)for(let x=0;x<len;x++){const X=side?x:W-1-x,i=((y+x*.2|0)*W+X)*4;im[i]=205+9*rn();im[i+1]=150+9*rn();im[i+2]=120+9*rn()}}return v.prep(im)};
+ set(ch.fen());const a=shot(0),P=[[0,0],[8,0],[8,8],[0,8]].map(p=>{const q=new T.Vector3(p[0],p[1],0).project(c);return[(q.x+1)/2*W+rn()*1.2,(1-q.y)/2*H+rn()*1.2]});
+ const inf=v.calibrate(a,P);v.begin(a);let r,live=0,unsure=0;const t0=performance.now();const wrongSure=[],errs=[];
+ mv.forEach((m,i)=>{ch.move(m);set(ch.fen());r=v.push(shot(1));if(o.dump===i+1){const S=v.steps,A=S[i].img,B=S[i+1].img,q=document.createElement('canvas');q.width=W*3;q.height=H;const x=q.getContext('2d'),D=x.createImageData(W*3,H);const L0=v.render(v.g,Vision.boardOf(new Chess(ch.history({verbose:true}).at(-1).before).fen())),L1=v.render(v.g,Vision.boardOf(ch.fen()));for(let y=0;y<H;y++)for(let X=0;X<W;X++){const p=y*W+X;for(let k=0;k<3;k++){D.data[(y*W*3+X)*4+k]=A[p*3+k];D.data[(y*W*3+X+W)*4+k]=B[p*3+k];D.data[(y*W*3+X+2*W)*4+k]=128+2*(B[p*3+k]-A[p*3+k])};if(L0[p]!==L1[p])D.data[(y*W*3+X+2*W)*4]=255;for(let j=0;j<3;j++)D.data[(y*W*3+X+j*W)*4+3]=255}x.putImageData(D,0,0);window.dumped=q.toDataURL();window.sh=S[i+1].img.shift}const x=r.moves[i];if(x&&x.san===m)live++;if(x&&!x.sure)unsure++;if(x&&x.sure&&x.san!==m)wrongSure.push(i+1+':'+m+'>'+x.san);if(o.fix&&(!x||x.san!==m)){const y=v.setMove(i+1,m).moves[i];errs.push(i+1+':'+m+'>'+(x&&x.san)+(x&&x.sure?'!':'')+' '+(x?x.own.toFixed(1)+' vs '+y.own.toFixed(1):''));r=v.result()}});
+ const ok=mv.filter((m,i)=>r.moves[i]&&r.moves[i].san===m).length;
+ return{name,el,az,elev:Math.round(inf.elev),calib:inf.ok,n:mv.length,live,final:ok,unsure,wrongSure:wrongSure.slice(0,4),errs,ms:Math.round((performance.now()-t0)/mv.length)}};
+window.frames_=(name,el,az,far=1)=>{seed=5;R.setSize(960,1280,false);const {s,l}=scene(),[c,d0]=cam(el,az),d=d0*far,ch=new Chess(),pc={},o=[];const set=f=>{const b=Vision.boardOf(f);for(let i=0;i<64;i++){if(pc[i]&&pc[i].x!==b[i]){s.remove(pc[i].m);delete pc[i]}if(b[i]&&!pc[i]){const m=mesh(b[i]);m.position.set(i%8+.5+rn()*.1,(i>>3)+.5+rn()*.1,0);pc[i]={m,x:b[i]};s.add(m)}}};
+ const sh=()=>{place(c,el,az,d,.01);R.render(s,c);o.push(cv.toDataURL('image/jpeg',.95))};place(c,el,az,d);const P=[[0,0],[8,0],[8,8],[0,8]].map(p=>{const q=new T.Vector3(p[0],p[1],0).project(c);return[(q.x+1)/2,(1-q.y)/2]});set(ch.fen());sh();for(const m of GAMES[name].split(' ')){ch.move(m);set(ch.fen());sh()}R.setSize(W,H,false);return{P,o,m:GAMES[name].split(' ')}};
+window.finder=(el,az,far,sd,fenGame)=>{seed=sd;const {s,l}=scene(),[c,d]=cam(el,az),ch=new Chess();if(fenGame)for(const m of randomGame(fenGame))ch.move(m);
+ Vision.boardOf(ch.fen()).forEach((x,i)=>{if(!x)return;const m=mesh(x);m.position.set(i%8+.5+rn()*.15,(i>>3)+.5+rn()*.15,0);m.rotation.z=rnd()*6;s.add(m)});place(c,el,az,d*far);
+ const X=720,Y=960,rt=R;R.setSize(X,Y,false);R.render(s,c);const gl=R.getContext(),buf=new Uint8Array(X*Y*4);gl.readPixels(0,0,X,Y,gl.RGBA,gl.UNSIGNED_BYTE,buf);const im=new Uint8ClampedArray(X*Y*4);for(let y=0;y<Y;y++)for(let x=0;x<X;x++)for(let k=0;k<3;k++)im[(y*X+x)*4+k]=buf[((Y-1-y)*X+x)*4+k]+(Math.random()+Math.random()-1)*14;R.setSize(W,H,false);
+ const v=new Vision(X,Y),t=performance.now(),r=v.find(v.prep(im),ch.fen()),ms=Math.round(performance.now()-t),T=[[0,0],[8,0],[8,8],[0,8]].map(p=>{const q=new THREE_V(p[0],p[1],0).project(c);return[(q.x+1)/2*X,(1-q.y)/2*Y]});
+ if(!r)return{el,az,far,fenGame,res:null,ms};const inf=v.calibrate(v.prep(im),r.corners,ch.fen()),a1=V_a1(v,r,inf);return{el,az,far,fenGame,n:r.n,ok:r.ok,err:Math.max(...T.map(p=>Math.min(...r.corners.map(q=>Math.hypot(q[0]-p[0],q[1]-p[1]))))).toFixed(1),rot:Math.hypot(a1[0]-T[0][0],a1[1]-T[0][1])<8,ms}};
+const THREE_V=T.Vector3,V_a1=(v)=>v.g.P(0,0,0);
+window.snap=()=>cv.toDataURL();window.ready=1;
+</script>

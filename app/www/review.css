@@ -24,3 +24,12 @@
 .rv-fix{background:#19191b;border-radius:14px;padding:12px;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px}.rv-fix p{width:100%}.rv-fix .alt{background:#f2f2f0;color:#111}
 .rv-acts,.rv-end{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.rv-acts button,.rv-end button{flex:1}.rv-end p{width:100%;color:#a5a5aa}
 .rv-games{display:grid;gap:8px;align-content:start}.rv-games button{text-align:left}
+.rv a.b{display:flex;align-items:center;justify-content:center;flex:1;min-height:44px;background:#222225;border-radius:10px;padding:8px 12px;color:inherit;text-decoration:none;text-align:center}
+.rv-perf p{font-size:15px;color:#c9c9ce;margin-bottom:4px}.rv-perf b{color:#f2f2f0;font-weight:600}
+.rv-elo{background:#19191b;border-radius:14px;padding:6px 14px;margin-bottom:6px}.rv-elo p{display:flex;align-items:baseline;gap:10px;min-height:40px;padding-top:8px}.rv-elo span{flex:1;overflow:hidden;text-overflow:ellipsis}.rv-elo small{color:#a5a5aa}.rv-elo b{font-weight:600;font-variant-numeric:tabular-nums}
+.bp{z-index:12}.bp .rv-main{display:flex;flex-direction:column;gap:14px;max-width:560px}.bp .wrap{position:relative;width:min(100%,56vh);margin:0 auto}.bp .rv-board{width:100%}.bp svg.arr{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.bp h3{font-size:24px;font-weight:600;line-height:1.2}.bp ol{list-style:none;display:grid;gap:8px;font-size:19px;line-height:1.35}.bp li{display:grid;grid-template-columns:30px 1fr;align-items:baseline}.bp li b{font-weight:600;color:#ffd23f}
+.bp .go{display:flex;flex-direction:column;gap:8px;margin-top:auto}.bp .go button{min-height:54px;font-size:17px}.bp .go .pri{background:#f2f2f0;color:#111;font-weight:600}
+.bp .hd{display:flex;align-items:center;gap:8px}.bp .hd h3{flex:1}.bp .x{background:none;width:44px;margin-right:-8px}
+.rv.gl{z-index:19}.rv-exp{display:grid;gap:6px}.rv-exp button{text-align:center;width:100%}.rv-exp p,.rv-nt{color:#a5a5aa;font-size:14px}.rv-nt:empty{display:none}.rv-nt{margin-top:8px}
+@media(min-width:640px) and (min-aspect-ratio:11/10){.rv:not(.bp):not(.gl) .rv-main{--b:min(100vh - 76px,56vw);max-width:calc(var(--b) + 470px);display:grid;grid-template-columns:var(--b) minmax(0,1fr);column-gap:24px;grid-auto-rows:min-content}.rv:not(.bp):not(.gl) .rv-main>*{grid-column:2}.rv:not(.bp):not(.gl) .rv-boardrow{grid-column:1;grid-row:1/span 14;align-self:start;position:sticky;top:0}}

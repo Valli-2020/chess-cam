@@ -46,9 +46,13 @@ function boardOf(fen){         // 64 Einträge, Index = Reihe*8+Linie
 }
 
 const full0=(cand,h)=>{let b=null;for(const c of cand){const s=c.s-(h.score-c.hyp.score);if(!b||s>b.s)b={s}}return b};   // bester legaler Zug über alle noch offenen Stellungen
+/* Wie stark rauscht das Bild ohne echte Änderung? Ruhige Aufnahmen erlauben schärfere Unterscheidung (dunkel auf dunkel). */
+const WIDE=4,NMAX=120;
+function process_noise(old,img,fs,roi){const H=new Uint32Array(256);let n=0;for(let i=0;i<roi.length;i+=5){const p=roi[i],q=p*3+(i%3);H[Math.min(255,Math.abs(img[q]-old[q]*fs[p])|0)]++;n++}
+  let c=0,m=0;while(m<255&&(c+=H[m])<n/2)m++;return Math.max(18,Math.min(NMAX,2*(1.48*(m+.5))**2+10))}
 class Vision{
   // o: Zoom z und Lage der optischen Achse (px,py) im Bildausschnitt; wide = unbekanntes Weitwinkelobjektiv
-  constructor(w,h,o={}){this.w=w;this.h=h;this.z=o.z||1;this.px=o.px??w/2;this.py=o.py??h/2;this.wide=!!o.wide}
+  constructor(w,h,o={}){this.w=w;this.h=h;this.z=o.z||1;this.px=o.px??w/2;this.py=o.py??h/2;this.wide=!!o.wide;this.stamp=new Uint32Array(w*h);this.stampId=0;this.maskStamp=new Uint32Array(w*h);this.maskId=0;this.tmpL=new Uint8Array(w*h)}
   // Bild (RGBA) -> geglättetes RGB
   prep(rgba){
     const {w,h}=this,n=w*h,out=new Uint8ClampedArray(n*3),t=new Uint16Array(n*3);
@@ -89,10 +93,10 @@ class Vision{
       this.fillPoly([[x,y],[x+1,y],[x+1,y+1],[x,y+1]].map(p=>g.P(p[0],p[1],0)),i=>gl[i]=(x+y)%2?1:2)}
     g.ground=gl;
     const shape=(k,s,o)=>{
-      const x=s%8+.5+OFF[o][0],y=(s>>3)+.5+OFF[o][1],H=HEIGHT[k]*g.hs,set=new Set(),
+      const x=s%8+.5+OFF[o][0],y=(s>>3)+.5+OFF[o][1],H=HEIGHT[k]*g.hs,out=[],id=++this.maskId,
         rings=PROFILE.map(([z,r])=>Array.from({length:12},(_,i)=>g.P(x+r*Math.cos(i*Math.PI/6),y+r*Math.sin(i*Math.PI/6),z*H)));
-      for(let i=1;i<rings.length;i++)this.fillPoly(hull(rings[i-1].concat(rings[i])),p=>set.add(p));
-      return Int32Array.from(set)};
+      for(let i=1;i<rings.length;i++)this.fillPoly(hull(rings[i-1].concat(rings[i])),p=>{if(this.maskStamp[p]!==id){this.maskStamp[p]=id;out.push(p)}});
+      return Int32Array.from(out)};
     for(const k in HEIGHT)g.masks[k]=Array.from({length:64},(_,s)=>shape(k,s,0));
     const cache=new Map();g.mask=(k,s,o)=>{if(!o)return g.masks[k][s];const key=k+s+'/'+o;let m=cache.get(key);if(!m)cache.set(key,m=shape(k,s,o));return m};
     // Fußpunkt, Neigung und Breite einer Figur im Bild; damit lässt sich ihr Aussehen auf ein anderes Feld übertragen
@@ -103,11 +107,11 @@ class Vision{
       Math.hypot(q%8+.5-g.cam[0],(q>>3)+.5-g.cam[1])-Math.hypot(p%8+.5-g.cam[0],(p>>3)+.5-g.cam[1]));
     let roi=new Uint8Array(w*h);for(let i=0;i<w*h;i++)roi[i]=gl[i]?1:0;
     for(const s of g.order)for(const p of g.masks.k[s])roi[p]=1;
-    g.roi=[];for(let i=0;i<w*h;i++)if(roi[i])g.roi.push(i);g.roi=Int32Array.from(g.roi);
+    g.roi=[];for(let i=0;i<w*h;i++)if(roi[i])g.roi.push(i);g.roi=Int32Array.from(g.roi);g.at=new Int32Array(w*h).fill(-1);g.roi.forEach((p,i)=>g.at[p]=i);
     return g;
   }
-  render(g,b,off){              // Bit 7 = Weiß, Bits 0-6 = Feld+1; 0 = Boden
-    const L=new Uint8Array(this.w*this.h);
+  render(g,b,off,L){              // Bit 7 = Weiß, Bits 0-6 = Feld+1; 0 = Boden
+    if(L)L.fill(0);else L=new Uint8Array(this.w*this.h);
     for(const s of g.order){const c=b[s];if(!c)continue;const lo=c.toLowerCase(),v=(s+1)|(c!==lo?128:0),m=g.mask(lo,s,off?off[s]:0);
       for(let i=0;i<m.length;i++)L[m[i]]=v}
     return L;
@@ -173,7 +177,7 @@ class Vision{
       const s=sad(im,o[0]+dx,o[1]+dy,7);if(s<b[2])b=[o[0]+dx,o[1]+dy,s]}}return b};
     let b=slide(img,[[12,4],[3,2],[1,1]]),src=img,move=Math.hypot(b[0],b[1]),how='versatz';
     // Genauer: Feldkreuzungen im neuen Bild suchen und das Bild auf die Ausgangslage zurückrechnen (Drehung, Zoom, Kippen)
-    if(this.refine&&this.cs){const from=this.cs.map(c=>[c[0]+b[0],c[1]+b[1]]),to=this.refine(img,from);
+    if(this.refine&&this.cs&&(b[2]>10||b[0]||b[1])){const from=this.cs.map(c=>[c[0]+b[0],c[1]+b[1]]),to=this.refine(img,from);
       if(to!==from){const H=homography(this.cs,to),W=new Uint8ClampedArray(img.length);
         if(H){for(let i=0;i<roi.length;i++){const p=roi[i],x=p%w,y=p/w|0,d=H[6]*x+H[7]*y+1,X=Math.max(0,Math.min(w-1.01,(H[0]*x+H[1]*y+H[2])/d)),Y=Math.max(0,Math.min(h-1.01,(H[3]*x+H[4]*y+H[5])/d)),u=X|0,v=Y|0,a=X-u,e=Y-v,q=(v*w+u)*3;
             for(let c=0;c<3;c++)W[p*3+c]=(img[q+c]*(1-a)+img[q+3+c]*a)*(1-e)+(img[q+w*3+c]*(1-a)+img[q+w*3+3+c]*a)*e}
@@ -229,27 +233,30 @@ class Vision{
         for(let j=-3;j<D+3;j++)for(let i=-3;i<D+3;i++){const X=x*D+i,Y=y*D+j;if(X>=0&&Y>=0&&X<w&&Y<h)mask[Y*w+X]=1}}}}
     return hit?{mask,share:hit*D*D/this.g.roi.length}:null;
   }
-  push(img,forced){            // neues Bild nach einem Zug
+  push(img,forced,expect){            // neues Bild nach einem Zug
     const k=this.steps.length,a=this.align(this.steps[k-1],img,k);
-    this.steps.push({img:a});this.forced[k]=forced;this.decode(k,true);const r=this.result();r.odd=this.steps[k].odd;return r;
+    this.steps.push({img:a});this.forced[k]=forced;this.decode(k,true,expect);const r=this.result();r.odd=this.steps[k].odd;return r;
   }
-  decode(k,check){
+  decode(k,check,expect){
     const g=this.g,S=this.S,bg=this.bg,since=this.since,prev=this.steps[k-1],cur=this.steps[k],old=prev.img,img=cur.img,roi=g.roi,want=this.forced[k];
     const next=new Map(),C=3;for(let p=0;p<since.length;p++)if(since[p]!==65535&&since[p]>=k)since[p]=65535;
     // Kosten je Pixel vorab: "unverändert" sowie "zeigt jetzt Klasse x"
     const fs=this.shade(old,img),dl=this.delta(old,img,fs),GEN=-13.1;cur.delta=dl;
+    const NV=process_noise(old,img,fs,roi);cur.noise=+NV.toFixed(0);
+    const WV=Math.max(120,NV),LN=1.5*Math.log(NV),LW=1.5*Math.log(WV)+WIDE,BV=Math.max(60,NV*1.6),LB=1.5*Math.log(BV);
+    const PV=S.map(s=>s.v.map(v=>v+80)),PL=PV.map(v=>.5*(Math.log(v[0])+Math.log(v[1])+Math.log(v[2]))),GV=S.map(s=>s.v.map(v=>v*1.3+80)),GL=GV.map(v=>.5*(Math.log(v[0])+Math.log(v[1])+Math.log(v[2])));
     const n=roi.length,unch=new Float32Array(n),E=[1,2,3,4].map(()=>new Float32Array(n));
     for(let i=0;i<n;i++){const p=roi[i]*3,pi=roi[i];let u=0;
-      for(let c=0;c<3;c++){const d=img[p+c]-old[p+c];u-=d*d/(2*120)+.5*Math.log(120)}
+      for(let c=0;c<3;c++){const d=img[p+c]-old[p+c];u-=d*d/(2*NV)}u-=LN;{let q=0;for(let c=0;c<3;c++){const d=img[p+c]-old[p+c];q-=d*d/(2*WV)}q-=LW;if(q>u)u=q}
       {const f=fs[pi];let t=-SH;                       // Schatten: großflächig dunkler oder heller, Muster bleibt gleich
-        for(let c=0;c<3;c++){const d=img[p+c]-old[p+c]*f;t-=d*d/(2*120)+.5*Math.log(120)}if(t>u)u=t}
+        for(let c=0;c<3;c++){const d=img[p+c]-old[p+c]*f;t-=d*d/(2*NV)}t-=LN;if(t>u)u=t}
       unch[i]=u;
       // e: wie deutlich müsste man den Wechsel sehen? Dunkel auf dunkel darf kaum gegen den Zug sprechen.
-      for(const m of[3,4]){let l=0,e=0;for(let c=0;c<3;c++){const d=img[p+c]-S[m].m[c],v=S[m].v[c]+80,o=old[p+c]-S[m].m[c];l-=d*d/(2*v)+.5*Math.log(v);e+=o*o/(2*v)}
+      for(const m of[3,4]){let l=0,e=0;for(let c=0;c<3;c++){const d=img[p+c]-S[m].m[c],v=PV[m][c],o=old[p+c]-S[m].m[c];l-=d*d/(2*v);e+=o*o/(2*v)}l-=PL[m];
         l=Math.max(l,GEN);E[m-1][i]=Math.max(-Math.min(C,NEG+e),Math.min(C,l-u))}
       let l=0,e=0;const gr=g.ground[pi];
-      if(since[pi]<k)for(let c=0;c<3;c++){const d=img[p+c]-bg[p+c],o=old[p+c]-bg[p+c];l-=d*d/(2*200)+.5*Math.log(200);e+=o*o/400}
-      else if(gr){for(let c=0;c<3;c++){const d=img[p+c]-S[gr].m[c],v=S[gr].v[c]*1.3+80,o=old[p+c]-S[gr].m[c];l-=d*d/(2*v)+.5*Math.log(v);e+=o*o/(2*v)}l=Math.max(l,GEN)}
+      if(since[pi]<k){for(let c=0;c<3;c++){const d=img[p+c]-bg[p+c],o=old[p+c]-bg[p+c];l-=d*d/(2*BV);e+=o*o/(2*BV)}l-=LB}
+      else if(gr){for(let c=0;c<3;c++){const d=img[p+c]-S[gr].m[c],v=GV[gr][c],o=old[p+c]-S[gr].m[c];l-=d*d/(2*v);e+=o*o/(2*v)}l-=GL[gr];l=Math.max(l,GEN)}
       else l=u;
       E[0][i]=Math.max(-Math.min(C,NEG+e),Math.min(C,l-u));
     }
@@ -268,10 +275,11 @@ class Vision{
     for(const c of cand){const id=c.m.san+c.m.from,d=done.get(id);
       if(d){c.s+=d.gain;c.off=c.off.slice();for(const [k,o] of d.set)c.off[k]=o}
       else{if(left--<=0)continue;const q=c.s;this.fine(c,E,old,img,n,hid,C);done.set(id,{gain:c.s-q,set:c.parts.map(p=>[p[1],c.off[p[1]]])})}
-      const m=c.m,s=c.s-(m.promotion&&m.promotion!=='q'?1:0),score=c.hyp.score+(want?0:s),key=m.after,o=next.get(key);let seen;
+      const m=c.m,s=c.s-(m.promotion&&m.promotion!=='q'&&m.san!==expect?1:0)+(m.san===expect?1.5:0),   // Bot-Zug: wir wissen, was kommen sollte
+       score=c.hyp.score+(want?0:s),key=m.after,o=next.get(key);let seen;
       if(hid){seen=this.render(g,c.b,c.off);for(let i=0;i<n;i++){const p=roi[i];if(hid.mask[p])seen[p]=c.hyp.L[p]}}
       if(!o||o.score<score)next.set(key,{fen:m.after,b:c.b,off:c.off,score,seen,path:{san:m.san,from:m.from,to:m.to,own:s,prev:c.hyp.path}})}
-    if(check&&!want&&!hid)cur.odd=this.odd(prev.beam[0],full0(cand,prev.beam[0]),E,old,img,n,C,dl);
+    if(check&&!want&&(!hid||hid.share<.12))cur.odd=this.odd(prev.beam[0],full0(cand,prev.beam[0]),E,old,img,n,C,dl);
     let list=[...next.values()].sort((a,b)=>b.score-a.score).slice(0,30);
     if(ABS&&!hid&&list.length>1){                    // Gesamtabgleich: passt die ganze Stellung zum Bild? Holt auch frühere Irrtümer zurück
       const A=[0,1,2].map(()=>new Float32Array(n));for(let i=0;i<n;i++){const pi=roi[i],p=pi*3,gr=g.ground[pi],F=(m,ex)=>{let l=0;for(let c=0;c<3;c++){const d=img[p+c]-S[m].m[c],v=S[m].v[c]*ex+80;l-=d*d/(2*v)+.5*Math.log(v)}return l};
@@ -290,14 +298,21 @@ class Vision{
     if(m.flags){if(/k/.test(m.flags))parts.push([f+3,f+1]);if(/q/.test(m.flags))parts.push([f-4,f-1])}
     for(const p of parts)off[p[1]]=0;return{hyp,m,b,off,parts};
   }
-  quick(c,E,n){const roi=this.g.roi,L0=c.hyp.L,L1=this.render(this.g,c.b,c.off);let s=0;
-    for(let i=0;i<n;i++){const p=roi[i],l=L1[p];if(l!==L0[p])s+=l?(l&128?E[2][i]:E[3][i]):E[0][i]}return s/this.g.pa}
+  touched(c,wideTo){           // Bildstellen, an denen sich durch den Zug überhaupt etwas ändern kann
+    const g=this.g,h=c.hyp,id=++this.stampId,out=[],add=m=>{for(let i=0;i<m.length;i++){const p=m[i];if(this.stamp[p]!==id){this.stamp[p]=id;const k=g.at[p];if(k>=0)out.push(k)}}};
+    if(h.seen)return null;
+    for(let s=0;s<64;s++){const a=h.b[s],b=c.b[s];if(a===b&&h.off[s]===c.off[s])continue;if(a)add(g.mask(a.toLowerCase(),s,h.off[s]));if(b)add(g.mask(b.toLowerCase(),s,c.off[s]))}
+    if(wideTo)for(const [,t] of c.parts)if(c.b[t])for(let o=0;o<OFF.length;o++)add(g.mask(c.b[t].toLowerCase(),t,o));
+    return out;
+  }
+  quick(c,E,n){const roi=this.g.roi,L0=c.hyp.L,T=this.touched(c),N=T?T.length:n,L1=this.render(this.g,c.b,c.off,this.tmpL);let s=0;
+    for(let j=0;j<N;j++){const i=T?T[j]:j,p=roi[i],l=L1[p];if(l!==L0[p])s+=l?(l&128?E[2][i]:E[3][i]):E[0][i]}return s/this.g.pa}
   fine(c,E,old,img,n,hid,C){
     const g=this.g,roi=g.roi,w=this.w,L0=c.hyp.L,U=this.U,V=300,K=1.5*Math.log(V);let best=null;
     const maps=(t,f,o0,to,o)=>{const S=g.frame(t,f,o0),F=g.frame(t,to,o);if(S.l<S.R*1.3||F.l<S.R*1.3){S.n=[S.R,0];S.d=[0,-S.R];F.n=[F.R,0];F.d=[0,-F.R]}const D=F.n[0]*F.d[1]-F.n[1]*F.d[0];return{S,F,D,lab:0}};
-    const run=off=>{const L1=this.render(g,c.b,off),M={};
+    const T=this.touched(c,true),N=T?T.length:n,run=off=>{const L1=this.render(g,c.b,off,this.tmpL),M={};
       for(const [f,to] of c.parts){const pc=c.hyp.b[f],t=pc&&pc.toLowerCase();if(!t||c.b[to]!==pc)continue;const x=maps(t,f,c.hyp.off[f],to,off[to]);x.lab=(f+1)|(pc!==t?128:0);M[to+1]=x}
-      let s=0;for(let i=0;i<n;i++){const p=roi[i],l=L1[p];if(l===L0[p])continue;if(hid&&hid.mask[p])continue;
+      let s=0;for(let j=0;j<N;j++){const i=T?T[j]:j,p=roi[i],l=L1[p];if(l===L0[p])continue;if(hid&&hid.mask[p])continue;
         let e=l?(l&128?E[2][i]:E[3][i]):E[0][i];const x=l&&M[l&127];
         if(x){const ex=p%w-x.F.b[0],ey=(p/w|0)-x.F.b[1],a=(ex*x.F.d[1]-ey*x.F.d[0])/x.D,q=(x.F.n[0]*ey-x.F.n[1]*ex)/x.D,X=Math.round(x.S.b[0]+a*x.S.n[0]+q*x.S.d[0]),Y=Math.round(x.S.b[1]+a*x.S.n[1]+q*x.S.d[1]),P=Y*w+X;
           if(X>=0&&X<w&&L0[P]===x.lab){let v=-K,r=0;for(let k=0;k<3;k++){const d=img[p*3+k]-old[P*3+k],o=old[p*3+k]-old[P*3+k];v-=d*d/(2*V);r+=o*o/(2*V)}
@@ -355,7 +370,7 @@ class Vision{
       return{san:m.san,from:m.from,to:m.to,margin,own:m.own,sure,fixed}});
     this.steps.forEach((s,k)=>{if(s.dead&&bad===null)bad=k});
     const alts=[...new Set(last.beam.map(h=>h.path&&h.path.san))].filter(Boolean);
-    const dbg={img:last.img.info,hidden:last.hidden||0,top:last.beam.slice(0,6).map(h=>[h.path.san,+h.score.toFixed(2),+h.path.own.toFixed(2)]),off:Array.from(last.beam[0].off||[]).join('')};
+    const dbg={img:last.img.info,hidden:last.hidden||0,noise:last.noise,top:last.beam.slice(0,6).map(h=>[h.path.san,+h.score.toFixed(2),+h.path.own.toFixed(2)]),off:Array.from(last.beam[0].off||[]).join('')};
     return{moves,fen:last.beam[0].fen,alts,bad,move:last.img.info?last.img.info.move:0,dbg};
   }
 }
