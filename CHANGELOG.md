@@ -7,7 +7,10 @@
 - The picture of the empty board is no longer refused with "There still seem to be pieces on the board." It does not matter any more whether you take the pieces off before or after tapping "More precise".
 - If the phone or the board was moved before that picture, the app now says so.
 - Moves are recognized much more reliably if a lamp is reflected on the board. The outlines of the pieces could be far too long, so that Nf3 was read as f3, and the app claimed that this is not the starting position.
+- The board is found more often and without help: the app also searches parts of the picture, so the board may be small or off center.
+- The app lowers the brightness by itself if the board is overexposed, for example on a dark table. The slider still works, and "Auto" next to it hands the brightness back to the app. The outlines are calculated again after every change.
 - Castling that the rules forbid, for example while the king is in check, raises an alarm with the reason. Until now it was silently read as a move of the king by one square.
+- After something large has changed on the board at once, the following moves are recognized two to four times faster.
 - Switching between the lenses of the phone: the app tries again if the camera is still in use, goes back to the earlier lens if the other one does not open, and offers another try on the second device. The brightness is kept, and the picture no longer jumps.
 - Closing the camera panel after switching lenses during a game reliably brings back the earlier lens and alignment.
 

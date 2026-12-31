@@ -22,6 +22,7 @@ function Remote(opts) {
         <label data-k="ev">
           Brightness
           <input type="range" aria-label="Brightness">
+          <button data-a="ae">Auto</button>
         </label>
         <label data-k="fd">
           Focus
@@ -497,7 +498,8 @@ function Remote(opts) {
         (searching && !cam.corners
           ? 'Looking for the board… It must be fully in the picture, ' +
             (inGame ? 'with the pieces as in the game.' : 'with the pieces in the starting position.')
-          : 'Drag the yellow dots to the corners of the 64 squares, not to the wooden border. Zoom with two fingers or the mouse wheel.'),
+          : (searching ? 'Still looking. You can also help: ' : '') +
+            'Drag the yellow dots to the corners of the 64 squares, not to the wooden border. Zoom with two fingers or the mouse wheel.'),
       tone: cam.err ? 'warn' : '',
       buttons,
     };
@@ -645,8 +647,8 @@ function Remote(opts) {
       close();
       return;
     }
-    if (action === 'af') {
-      opts.send({ t: 'set', k: 'af' });
+    if (action === 'af' || action === 'ae') {
+      opts.send({ t: 'set', k: action });
     } else if (action) {
       opts.send({ t: action });
     }

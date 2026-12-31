@@ -275,6 +275,7 @@
          placements  index into OFF per square: where exactly the piece stands on its square
          labels      label image of the position
          visible     label image of what was last visible, only set if a hand covered part of the board
+         outdated    positions in g.roi where `visible` differs from the labels of the position
          score       sum of the scores of all moves
          path        last move, linked to the ones before: {san, from, to, own: its score, prev}
        A candidate is a hypothesis plus one move, see plan(). */
@@ -1339,16 +1340,6 @@
           (m.promotion && m.promotion !== 'q' && m.san !== expect ? 1 : 0) +
           (m.san === expect ? 1.5 : 0);
         const score = c.hyp.score + (known ? 0 : own);
-        let visible;
-        if (hand) {
-          visible = this.render(g, c.board, c.placements);
-          for (let i = 0; i < n; i++) {
-            const p = roi[i];
-            if (hand.mask[p]) {
-              visible[p] = c.hyp.labels[p];
-            }
-          }
-        }
         // Different paths can lead to the same position: keep the better one
         const other = next.get(m.after);
         if (!other || other.score < score) {
@@ -1357,7 +1348,7 @@
             board: c.board,
             placements: c.placements,
             score,
-            visible,
+            before: c.hyp,
             path: { san: m.san, from: m.from, to: m.to, own, prev: c.hyp.path },
           });
         }
@@ -1378,6 +1369,20 @@
         this.compareWhole(list, k, img);
       }
       cur.beam = list.slice(0, hand ? BEAM_MAX : BEAM);
+      for (const hyp of cur.beam) {
+        if (hand) {
+          hyp.visible = this.render(g, hyp.board, hyp.placements);
+          hyp.outdated = [];
+          for (let i = 0; i < n; i++) {
+            const p = roi[i];
+            if (hand.mask[p] && hyp.visible[p] !== hyp.before.labels[p]) {
+              hyp.visible[p] = hyp.before.labels[p];
+              hyp.outdated.push(i);
+            }
+          }
+        }
+        hyp.before = null;
+      }
       for (const hyp of prev.beam) {
         hyp.labels = null; // not needed any more, saves memory
       }
@@ -1604,16 +1609,20 @@
       return { hyp, move: m, board, placements, parts };
     }
 
-    /* Pixels that can change because of the candidate c, as positions in g.roi. null means all pixels.
+    /* Pixels that can change because of the candidate c, as positions in g.roi.
        allPlacements: include every placement of the moved pieces on their new squares */
     touched(c, allPlacements) {
       const g = this.g;
       const hyp = c.hyp;
-      if (hyp.visible) {
-        return null; // part of the labels is older than the hypothesis, so anything can differ
-      }
       const id = ++this.stampId;
       const out = [];
+      if (hyp.visible) {
+        // Part of the labels is older than the hypothesis
+        for (const i of hyp.outdated) {
+          this.stamp[g.roi[i]] = id;
+          out.push(i);
+        }
+      }
       const add = (mask) => {
         for (let i = 0; i < mask.length; i++) {
           const p = mask[i];
@@ -1657,11 +1666,11 @@
       const roi = this.g.roi;
       const before = c.hyp.labels;
       const list = this.touched(c);
-      const count = list ? list.length : roi.length;
+      const count = list.length;
       const after = this.render(this.g, c.board, c.placements, this.scratchLabels);
       let sum = 0;
       for (let j = 0; j < count; j++) {
-        const i = list ? list[j] : j;
+        const i = list[j];
         const p = roi[i];
         const label = after[p];
         if (label !== before[p]) {
@@ -1700,7 +1709,7 @@
       };
 
       const list = this.touched(c, true);
-      const count = list ? list.length : roi.length;
+      const count = list.length;
       const scoreFor = (placements) => {
         const after = this.render(g, c.board, placements, this.scratchLabels);
         const mappings = {}; // by square + 1, like the labels
@@ -1715,7 +1724,7 @@
         }
         let sum = 0;
         for (let j = 0; j < count; j++) {
-          const i = list ? list[j] : j;
+          const i = list[j];
           const p = roi[i];
           const label = after[p];
           if (label === before[p]) {

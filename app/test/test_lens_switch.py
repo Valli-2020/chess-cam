@@ -102,9 +102,9 @@ def check_switching(cam, clock):
     """Back and forth. The second device shows that the camera starts, and its picture must not jump."""
     clock.evaluate("""() => {
         window.jumps = [];
-        let settled = 0;
         window.modes = new Set();
         const canvas = document.querySelector('.rm canvas');
+        let settled = canvas.getBoundingClientRect().height;
         window.watcher = setInterval(() => {
             const { mode } = st.cam;
             const { height } = canvas.getBoundingClientRect();

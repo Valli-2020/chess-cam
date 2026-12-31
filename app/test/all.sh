@@ -82,6 +82,7 @@ if ! $QUICK; then
 fi
 
 run "Browser: empty board" browser_test test_empty_board.py
+run "Browser: overexposed board" browser_test test_bright_board.py
 run "Browser: switching lenses" browser_test test_lens_switch.py
 run "Browser: illegal moves" browser_test test_illegal_moves.py
 run "Browser: game against the bot" browser_test test_bot_game.py

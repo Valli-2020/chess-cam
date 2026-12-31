@@ -62,6 +62,9 @@ let corners = null; // the four corners of the 64 squares in full coordinates, n
 let auto = 'search'; // automatic board search: 'search' looking, 'found' has corners, 'off' set by hand
 let searchTries = 0; // failed searches in a row
 let userZoom = false; // true once the player zoomed, the search then leaves the view alone
+let section = 0; // index in SEARCH_SECTIONS that is searched next
+let autoBrightness = true; // the app lowers the brightness by itself, false once the player used the slider
+let brightnessTimer = 0; // waits until the player is done with the slider
 let cand = null; // calibrated alignment the player has not accepted yet, see calibrate()
 let act = null; // accepted alignment that recognizes the moves, same fields as `cand`
 let beforeEdit = null; // what to restore if the player cancels a realignment
@@ -143,7 +146,7 @@ async function readCameraSettings() {
   advanced = {};
   hw = 1;
   if (brightness !== undefined && capabilities.exposureCompensation) {
-    await constrain({ exposureCompensation: brightness }); // set by the player, the light is still the same
+    await constrain({ exposureCompensation: brightness }); // the light is still the same
   }
   try {
     const rearCameras = (await navigator.mediaDevices.enumerateDevices()).filter(
@@ -181,13 +184,19 @@ v.addEventListener('resize', () => {
   }
 });
 
-/* Forgets the corners and starts looking for the board in the whole image. */
-function resetAlignment() {
-  userZoom = false;
-  mode = 'align';
+/* Forgets the corners and lets searchBoard() look for the board again. */
+function restartSearch() {
   corners = null;
   auto = 'search';
   searchTries = 0;
+  section = 0;
+}
+
+/* Starts looking for the board in the whole image. */
+function resetAlignment() {
+  userZoom = false;
+  mode = 'align';
+  restartSearch();
   cand = null;
   view = { z: 1, cx: 0.5, cy: 0.5 };
   setHardwareZoom(1);
@@ -211,6 +220,57 @@ async function constrain(changes) {
     console.warn('constraint', e);
     return false;
   }
+}
+
+// Largest share of blown out pixels, above it the brightness is lowered. A lamp reflected on the board alone
+// stays at about 1 %, an overexposed board has 10 % and more.
+const BLOWN_BOARD = 0.04; // share of the board
+const BLOWN_PICTURE = 0.005; // share of the whole picture while the board, maybe a small part of it, is unknown
+
+/* Share (0..1) of blown out pixels in an image of w×h pixels, or only between four corners given in pixels. */
+function blownShare(img, w, h, area) {
+  let blown = 0;
+  let checked = 0;
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      if (area) {
+        const sides = area.map(([ax, ay], i) => {
+          const [bx, by] = area[(i + 1) % 4];
+          return (bx - ax) * (y - ay) - (by - ay) * (x - ax) > 0;
+        });
+        if (sides.some((side) => side !== sides[0])) {
+          continue;
+        }
+      }
+      const p = (y * w + x) * 3;
+      checked++;
+      if (img[p] > 248 && img[p + 1] > 240) {
+        blown++;
+      }
+    }
+  }
+  return checked ? blown / checked : 0;
+}
+
+const brightnessRange = () => sliderRange(capabilities.exposureCompensation, 'exposureCompensation');
+
+/* Sets the brightness and waits until the camera has adapted. Returns whether that worked. */
+async function setBrightness(value) {
+  if (!(await constrain({ exposureCompensation: value }))) {
+    return false;
+  }
+  await sleep(700);
+  ring = [];
+  return true;
+}
+
+/* Lowers the brightness by one step. Returns false if it is up to the player or already at its minimum. */
+async function lowerBrightness() {
+  const range = autoBrightness && brightnessRange();
+  if (!range || range.val < range.min + 0.05) {
+    return false;
+  }
+  return setBrightness(Math.max(range.min, range.val - 1));
 }
 
 async function setHardwareZoom(z) {
@@ -338,9 +398,7 @@ async function checkAgain(img) {
   } else {
     // The phone was still being moved, or pieces were missing: look for the board again
     mode = 'align';
-    corners = null;
-    auto = 'search';
-    searchTries = 0;
+    restartSearch();
     push();
   }
 }
@@ -424,6 +482,61 @@ function showError(text) {
   }
 }
 
+// Parts of the picture that are searched in addition to the visible view, one per try. A small board is easier
+// to find there. The board may be cut off in them, so many of its 49 inner crossings are required: with fewer,
+// some of the measured results were wrong.
+const SEARCH_SECTIONS = [
+  { z: 2, cx: 0.5, cy: 0.25 },
+  { z: 2, cx: 0.5, cy: 0.5 },
+  { z: 2, cx: 0.5, cy: 0.75 },
+  { z: 1.4, cx: 0.36, cy: 0.36 },
+  { z: 1.4, cx: 0.64, cy: 0.36 },
+  { z: 1.4, cx: 0.36, cy: 0.64 },
+  { z: 1.4, cx: 0.64, cy: 0.64 },
+];
+const SECTION_CROSSINGS = 24;
+
+/* Looks for the board in the part of the picture that view `q` shows. Returns the result of the search, with the
+   corners in full coordinates, or null, and the share of blown out pixels. */
+async function findIn(q) {
+  const scale = 960 / Math.max(W, H);
+  const w = Math.round(W * scale);
+  const h = Math.round(H * scale);
+  const ctx = makeCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  drawFrame(ctx, w, h, q);
+  const img = new Vision(w, h).prep(ctx.getImageData(0, 0, w, h).data);
+  const blown = blownShare(img, w, h);
+  const r = await callVision({ t: 'find', w, h, optics: optics(w, h, q), img, fen: expectedFen() });
+  return { blown, result: r && { ...r, corners: r.corners && r.corners.map((p) => toFull(p, w, h, q)) } };
+}
+
+/* Changes the brightness after every second failed search: one step darker if the picture is blown out, back to
+   normal once every section was searched at the lowest brightness. */
+async function adaptBrightness(blown) {
+  if (searchTries % 2 === 0 && blown > BLOWN_PICTURE && (await lowerBrightness())) {
+    section = 0;
+  } else if (section === 0 && autoBrightness && advanced.exposureCompensation < 0) {
+    await setBrightness(0);
+  } else {
+    return;
+  }
+  push();
+}
+
+/* The player moved the brightness slider, or chose the automatic brightness (null). The alignment is then
+   calculated again, because the outlines depend on the brightness. */
+async function changeBrightness(value) {
+  autoBrightness = value === null;
+  clearTimeout(brightnessTimer);
+  await constrain({ exposureCompensation: value ?? 0 });
+  brightnessTimer = setTimeout(() => {
+    if (mode === 'check' || mode === 'busy') {
+      calibrate(auto === 'found');
+    }
+  }, 800);
+  pushSoon();
+}
+
 /* Looks for the board while the image is still and a second device is connected. After four failed tries it
    suggests default corners, which the player can drag into place. */
 async function searchBoard() {
@@ -439,34 +552,27 @@ async function searchBoard() {
   }
   searching = true;
   const id = alignRun;
-  const scale = 960 / Math.max(W, H);
-  const w = Math.round(W * scale);
-  const h = Math.round(H * scale);
   const usedView = { ...view };
   const usedLens = lens;
+  const unchanged = () =>
+    id === alignRun &&
+    mode === 'align' &&
+    auto === 'search' &&
+    usedLens === lens &&
+    JSON.stringify(usedView) === JSON.stringify(view);
   try {
-    const ctx = makeCanvas(w, h).getContext('2d', { willReadFrequently: true });
-    drawFrame(ctx, w, h, usedView);
-    const img = new Vision(w, h).prep(ctx.getImageData(0, 0, w, h).data);
-    const r = await callVision({
-      t: 'find',
-      w,
-      h,
-      optics: optics(w, h, usedView),
-      img,
-      fen: expectedFen(),
-    });
-    if (
-      id === alignRun &&
-      mode === 'align' &&
-      auto === 'search' &&
-      usedLens === lens &&
-      JSON.stringify(usedView) === JSON.stringify(view)
-    ) {
-      if (r && r.empty) {
+    let { result, blown } = await findIn(usedView);
+    if (!result && !userZoom && unchanged()) {
+      ({ result } = await findIn(SEARCH_SECTIONS[section]));
+      if (result && (result.empty || result.n < SECTION_CROSSINGS)) {
+        result = null;
+      }
+    }
+    if (unchanged()) {
+      if (result && result.empty) {
         showError(BOARD_EMPTY);
-      } else if (r) {
-        corners = r.corners.map((p) => toFull(p, w, h, usedView));
+      } else if (result) {
+        corners = result.corners;
         zoomToBoard();
         auto = 'found';
         await calibrate(true);
@@ -482,6 +588,8 @@ async function searchBoard() {
           setDefaultCorners();
           push();
         }
+        section = (section + 1) % SEARCH_SECTIONS.length;
+        await adaptBrightness(blown);
       }
     }
   } catch (e) {
@@ -540,7 +648,15 @@ async function calibrate(isAuto) {
   errorText = '';
   push();
   try {
-    const img = await freshImage();
+    let img = await freshImage();
+    while (
+      img &&
+      id === alignRun &&
+      blownShare(img, W, H, Vision.sortCorners(corners.map((c) => toPx(c, W, H)))) > BLOWN_BOARD &&
+      (await lowerBrightness())
+    ) {
+      img = await freshImage();
+    }
     if (id !== alignRun) {
       return;
     }
@@ -579,7 +695,10 @@ async function calibrate(isAuto) {
       return;
     }
     mode = 'align';
-    if (!isAuto) {
+    if (isAuto) {
+      auto = 'search';
+      corners = null;
+    } else {
       errorText = 'These corners do not work. Please set them again.';
       auto = 'off';
     }
@@ -788,7 +907,7 @@ function cameraState() {
       (mode === 'check' || mode === 'empty' || mode === 'refill') && cand
         ? { elev: cand.info.elev, ok: cand.info.ok, empty: cand.info.empty, contrast: cand.info.contrast }
         : null,
-    ev: track ? sliderRange(capabilities.exposureCompensation, 'exposureCompensation') : null,
+    ev: track ? brightnessRange() : null,
     fd:
       track && (capabilities.focusMode || []).includes('manual')
         ? sliderRange(capabilities.focusDistance, 'focusDistance')
@@ -910,9 +1029,7 @@ const messageHandlers = {
     alignRun++;
     userZoom = false;
     mode = 'align';
-    corners = null;
-    auto = 'search';
-    searchTries = 0;
+    restartSearch();
     errorText = '';
     push();
   },
@@ -945,9 +1062,7 @@ const messageHandlers = {
     if (mode === 'run') {
       beforeEdit = { act, ready, advanced: { ...advanced }, hw, lens };
       ready = false;
-      corners = null;
-      auto = 'search';
-      searchTries = 0;
+      restartSearch();
       userZoom = false;
       mode = 'align';
     } else if (mode === 'check' || mode === 'empty' || mode === 'refill') {
@@ -1061,10 +1176,10 @@ const messageHandlers = {
     });
   },
 
-  /* Camera setting: k is 'ev' (exposure, value v), 'fd' (focus distance, value v) or 'af' (autofocus) */
+  /* Camera setting: k is 'ev' (exposure, value v), 'ae' (automatic exposure), 'fd' (focus distance, value v) or 'af' (autofocus) */
   set(m) {
-    if (m.k === 'ev') {
-      constrain({ exposureCompensation: m.v });
+    if (m.k === 'ev' || m.k === 'ae') {
+      changeBrightness(m.k === 'ev' ? m.v : null);
     }
     if (m.k === 'fd') {
       constrain({ focusMode: 'manual', focusDistance: m.v });

@@ -34,6 +34,8 @@ FRAME_MOVES = "e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 O-O Bg4 h3 Qd7 d3 O-O-O".split()
 # Replaces the camera by a canvas. window.fakeCamera controls it:
 #   show(dataUrl)  picture in front of the camera, resolves once it is loaded
 #   hand(visible)  a hand that keeps moving above the board
+#   light          how many stops the picture is too bright. The exposure set by the app then has an effect too,
+#                  with null it has none
 #   constraints    everything the app has set on the camera track (zoom, focus, exposure)
 # Zooming out below 1x shows more table around the picture, like a wide-angle camera.
 FAKE_CAMERA = """
@@ -45,8 +47,10 @@ FAKE_CAMERA = """
   let picture = new Image();
   let handVisible = false;
   let zoom = 1;
+  let exposure = 0;
 
   window.fakeCamera = {
+    light: null,
     constraints: [],
     show: (dataUrl) =>
       new Promise((resolve) => {
@@ -65,7 +69,10 @@ FAKE_CAMERA = """
   setInterval(() => {
     ctx.fillStyle = '#b0a070';
     ctx.fillRect(0, 0, 960, 1280);
+    const stops = fakeCamera.light === null ? 0 : fakeCamera.light + exposure;
+    ctx.filter = stops ? `brightness(${2 ** (stops / 2.2)})` : 'none';
     ctx.drawImage(picture, 480 - 480 * zoom, 640 - 640 * zoom, 960 * zoom, 1280 * zoom);
+    ctx.filter = 'none';
     if (handVisible) {
       ctx.fillStyle = '#d9a27a';
       ctx.fillRect(420 + Math.random() * 50, 520 + Math.random() * 50, 540, 120);
@@ -83,6 +90,7 @@ FAKE_CAMERA = """
     const settings = constraints.advanced[0];
     fakeCamera.constraints.push({ ...settings });
     if (settings.zoom) zoom = settings.zoom;
+    exposure = settings.exposureCompensation || 0;
   };
 })();
 """

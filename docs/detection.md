@@ -6,7 +6,7 @@ The starting position is known, and pressing the clock tells when a move is comp
 
 ## Steps
 
-1. **Find the board** (`find.js`): look for the crossings between squares, build a grid from them and use the pieces to find out which way round it lies. Corners set by hand snap to the grid (`refine`).
+1. **Find the board** (`find.js`): look for the crossings between squares, build a grid from them and use the pieces to find out which way round it lies. Corners set by hand snap to the grid (`refine`). If nothing is found, `searchBoard` in `cam.js` also looks at parts of the picture and lowers the brightness step by step while the picture is blown out.
 2. **Camera position** (`geometry`, `calibrate`): the four corners give viewing angle, focal length, piece height and rotation. The best solution is the one whose predicted areas have the most uniform colors.
 3. **Masks** (`build`, `render`): predict the picture area of every piece on every square, including pieces that hide others behind them. A piece may stand at nine positions within its square.
 4. **Choose pictures** (`pickImage` in `cam.js`): after the clock is pressed, collect steady pictures without a hand and combine up to three of them by median.
@@ -32,6 +32,8 @@ A move counts as certain if it is more than 1 point ahead of the next best expla
 | `WIDE`, `NMAX` | 4, 120 | noise model |
 | `SEPARATION`, `SEPARATION_LIMIT` | 0.5, 0.85 | when and how much the brightness difference between both sides corrects the estimate of the viewing angle |
 | `PATTERN_LIMIT` | 0.55 | how much of the pattern of the squares may show where pieces should stand, above it the board is empty |
+| `SECTION_CROSSINGS` (`cam.js`) | 24 | how many of the 49 inner crossings must be found in a part of the picture |
+| `BLOWN_BOARD`, `BLOWN_PICTURE` (`cam.js`) | 0.04, 0.005 | share of blown out pixels above which the brightness is lowered |
 | `MOVED_LIMIT`, `SHIFT_LIMIT` | 0.18, 0.3 | when the phone counts as moved before the picture of the empty board |
 
 Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improves one picture easily makes another one worse.
@@ -40,7 +42,7 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 
 | Test | Result |
 |---|---|
-| Three real games on a phone, replayed with the current code | 77 of 77 half-moves, 5 of them uncertain. One was forbidden castling, which raises the alarm |
+| Four real games on a phone, replayed with the current code | 127 of 127 half-moves, 5 of them uncertain. One was forbidden castling, which raises the alarm |
 | Random games composed from photos of a real board, not used for tuning | 228 of 228 half-moves |
 | Two well-known games composed the same way, on three photos | 413 of 414 half-moves |
 | Illegal moves named exactly | 108 of 120 |
@@ -48,7 +50,7 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 | "No piece moved" noticed | 24 of 24 |
 | False alarms on legal moves | 0 of 516 |
 
-**What this means:** there are only three real games so far, all on the same board. Two of them had a strong reflection of a lamp in the middle of the board and led to a correction of the calibration, so they are not independent evidence. The other numbers come from pictures that were composed from photos of that board. Logs of games on other boards are welcome.
+**What this means:** there are only four real games so far, all on the same board. Three of them had a strong reflection of a lamp in the middle of the board. Two of these led to a correction of the calibration, only the third one (50 half-moves, none uncertain) was a real test of it. The other numbers come from pictures that were composed from photos of that board. Logs of games on other boards are welcome.
 
 ## Known limits
 
