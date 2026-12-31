@@ -1492,40 +1492,37 @@ function applyResult(r, g = game) {
     g.warn = 'The game no longer fits from move ' + ((r.bad + 1) >> 1) + ' on. Please check the move list.';
     g.slip = false;
   }
-  const chess = new Chess(r.fen);
-  if (
-    !g.result &&
-    !g.illegal &&
-    g.moves.length &&
-    g.moves[g.moves.length - 1].sure &&
-    (chess.isStalemate() || chess.isInsufficientMaterial())
-  ) {
-    g.result = '1/2-1/2';
-    g.why = chess.isStalemate() ? 'Stalemate' : 'Insufficient material';
-    updateRatings();
-    archiveGame();
-  }
-  if (
-    chess.isGameOver() &&
-    !g.result &&
-    !g.illegal &&
-    g.moves.length &&
-    g.moves[g.moves.length - 1].sure &&
-    chess.isCheckmate()
-  ) {
-    g.result = chess.turn() === 'w' ? '0-1' : '1-0';
-    g.why = 'Checkmate';
-    updateRatings();
-    log('end', { result: g.result, why: 'Checkmate', moves: g.moves.map((x) => x.san) });
-    archiveGame();
-  } else if (g.result && g.why === 'Checkmate' && !chess.isCheckmate()) {
-    // A correction removed the checkmate, so the game goes on
+  const end = endOnBoard(new Chess(r.fen));
+  if (g.result && BOARD_ENDS.includes(g.why) && (!end || end.why !== g.why || end.result !== g.result)) {
+    // A correction removed the end of the game, so it goes on
     revertRatings();
     g.result = null;
     g.why = '';
+    archiveGame();
+  }
+  if (end && !g.result && !g.illegal && g.moves.length && g.moves[g.moves.length - 1].sure) {
+    g.result = end.result;
+    g.why = end.why;
+    updateRatings();
+    log('end', { result: g.result, why: g.why, moves: g.moves.map((x) => x.san) });
+    archiveGame();
   }
   push();
   think();
+}
+
+/* Reasons that follow from the position alone. Only these can be taken back by a correction. */
+const BOARD_ENDS = ['Checkmate', 'Stalemate', 'Insufficient material'];
+
+/* Result and reason if the game is over in this position, otherwise null */
+function endOnBoard(chess) {
+  if (chess.isCheckmate()) {
+    return { result: chess.turn() === 'w' ? '0-1' : '1-0', why: 'Checkmate' };
+  }
+  if (chess.isStalemate() || chess.isInsufficientMaterial()) {
+    return { result: '1/2-1/2', why: chess.isStalemate() ? 'Stalemate' : 'Insufficient material' };
+  }
+  return null;
 }
 
 /* Saves the log of a game (default: the current one) to the downloads of this phone. */

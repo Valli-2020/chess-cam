@@ -37,6 +37,7 @@ let moves; // finished moves per side, counted by clock presses
 let active; // side whose clock runs, or will run after a pause; null before the game starts
 let running; // is the clock of the active side counting down?
 let over; // is the game over?
+let endedGame = null; // ID of the game that ended by a message from the camera phone, not on this clock
 let lastTick; // performance.now() when time was last taken off the clock
 let usedTime; // ms spent on the current move, for the Bronstein and delay modes
 let audio; // AudioContext, created with the first beep
@@ -129,8 +130,14 @@ function onState(msg) {
     updateTime();
     running = false;
     over = true;
+    endedGame = msg.date;
     keepAwake(false);
     beep(440, 0.5);
+  } else if (!msg.result && over && endedGame === msg.date) {
+    // The end was recognized wrongly and has been corrected: the game goes on after a tap
+    over = false;
+    endedGame = null;
+    saveRun();
   }
   checkIllegalMove();
   rv.update(st);
@@ -486,6 +493,7 @@ function reset() {
   active = null;
   running = false;
   over = false;
+  endedGame = null;
   usedTime = 0;
   keepAwake(false);
   saveRun();
@@ -496,6 +504,16 @@ function newGame() {
   bp.reset();
   reset();
   send({ t: 'new', cfg: setupMsg() });
+}
+
+/* Reset button and R key: a running clock only gets paused, so that a slip does not end the game. */
+function pauseOrNewGame() {
+  updateTime();
+  if (running) {
+    togglePause();
+  } else {
+    newGame();
+  }
 }
 
 /* Remembers the clock, so that reloading the page does not lose the game */
@@ -912,14 +930,7 @@ $('game').onclick = () => openGame();
 $('cam').onclick = openRemote;
 $('pause').onclick = togglePause;
 // While the clock runs, the first tap only pauses
-$('reset').onclick = () => {
-  updateTime();
-  if (running) {
-    togglePause();
-  } else {
-    newGame();
-  }
-};
+$('reset').onclick = pauseOrNewGame;
 $('sound').onclick = () => {
   cfg.sound = !cfg.sound;
   saveConfig();
@@ -1138,7 +1149,7 @@ function showRatings(msg) {
   choose(msg.list[0]);
 }
 
-/* ---------- Keyboard: space presses the clock, P pauses, R starts a new game ---------- */
+/* ---------- Keyboard: space presses the clock, P pauses, R pauses or starts a new game ---------- */
 
 addEventListener('keydown', (e) => {
   const dialogOpen = settingsDialog.open || $('ill').open || $('pair').open;
@@ -1157,7 +1168,7 @@ addEventListener('keydown', (e) => {
     togglePause();
   }
   if (e.code === 'KeyR') {
-    newGame();
+    pauseOrNewGame();
   }
 });
 

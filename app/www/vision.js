@@ -1833,19 +1833,40 @@
     }
 
     /* Changes the position in the reference image and evaluates everything again. Needed if a move from before
-       this camera position was corrected. */
+       this camera position was corrected. Moves given by a player stay if they are still possible. */
     rebase(fen) {
       if (fen === this.startFen) {
         return;
       }
       const steps = this.steps;
+      const moves = this.result().moves;
+      const corrections = [];
+      for (let k = 1; k < steps.length; k++) {
+        const move = steps[k].dead ? null : moves.shift(); // a dead step has no move
+        corrections[k] = this.forced[k] && move;
+      }
       this.begin(steps[0].img, fen);
       for (let k = 1; k < steps.length; k++) {
         steps[k].dead = false;
         this.steps.push(steps[k]);
-        this.forced[k] = undefined;
+        this.forced[k] = corrections[k] ? this.findMove(k, corrections[k]) : undefined;
         this.decode(k);
       }
+    }
+
+    /* SAN of a move {san, from, to} as half-move k, or undefined if no open position allows it. The SAN can
+       change with the position, for example from Nd2 to Nbd2 or from Qh5 to Qh5+. */
+    findMove(k, { san, from, to }) {
+      const kind = (text) => text[0] + (text.match(/=./) || ''); // piece and promotion
+      for (const hyp of this.steps[k - 1].beam) {
+        const move = new ChessLib(hyp.fen)
+          .moves({ verbose: true })
+          .find((m) => m.from === from && m.to === to && kind(m.san) === kind(san));
+        if (move) {
+          return move.san;
+        }
+      }
+      return undefined;
     }
 
     /* Outlines of all pieces in the position fen as a list of pixels, for drawing them over the image */

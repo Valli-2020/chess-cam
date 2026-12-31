@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.1 (2026-12-31)
+
+- The R key no longer throws away a running game. Like the reset button, it first pauses the clock and only starts a new game when the clock is stopped.
+- Corrected moves stay corrected if an earlier move, from before the camera was aligned again, is corrected later.
+- If a wrongly recognized move ended the game as a draw, correcting the move now takes the draw back, including the Elo ratings.
+- After such a correction the clock can go on. Until now it stayed stopped, even after a wrong checkmate.
+
 ## 5 (2026-12-31)
 
 First public release.

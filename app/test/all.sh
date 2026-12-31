@@ -83,6 +83,7 @@ run "Browser: illegal moves" browser_test test_illegal_moves.py
 run "Browser: game against the bot" browser_test test_bot_game.py
 run "Browser: past games and pairing" browser_test test_past_games.py
 run "Browser: switching devices" browser_test test_device_switch.py
+run "Browser: corrections" browser_test test_corrections.py
 
 python3 chesscom_mock.py &
 helpers+=($!)
