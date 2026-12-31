@@ -50,11 +50,15 @@ function combinedResult() {
 }
 
 const handlers = {
-  /* Looks for the board in an image that shows the position `fen`. */
+  /* Looks for the board in an image that shows the position `fen`. Returns the corners, or { empty: true }
+     if there is a board without pieces, or null. */
   find(m) {
     const finder = new Vision(m.w, m.h, m.optics);
     const r = finder.find(m.img, m.fen);
-    return r && r.ok ? { corners: r.corners, n: r.n } : null;
+    if (r && r.ok) {
+      return { corners: r.corners, n: r.n };
+    }
+    return r && r.empty && r.n >= 20 ? { empty: true } : null;
   },
 
   /* Refines the corners and learns the look of the pieces. The result waits for accept(). */
@@ -72,6 +76,11 @@ const handlers = {
       roi: candidate.g.roi,
       area: candidate.g.pa,
     };
+  },
+
+  /* What has changed on the board since the calibration, see Vision.compare() */
+  compare(m) {
+    return candidate.compare(m.before, m.after, m.fen);
   },
 
   accept(m) {

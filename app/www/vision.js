@@ -89,6 +89,16 @@
   // part of the board
   const BEAM_MAX = 30;
 
+  // Share of the light and dark pattern of the squares that is visible where the pieces of one side should
+  // stand. Measured: up to 0.32 with pieces, at least 0.74 without. Above this limit the pieces are missing.
+  const PATTERN_LIMIT = 0.55;
+  // Share of the free squares that still looks different after align() if the phone or the board was moved too
+  // far. Measured: up to 0.13 if only the pieces were taken off, at least 0.24 if it was moved by two squares.
+  const MOVED_LIMIT = 0.18;
+  // Movement of the phone or the board, in squares, that begin() and align() can still make up for without
+  // the outlines missing the pieces. Taking all pieces off moved the test board by 0.09.
+  const SHIFT_LIMIT = 0.3;
+
   // Value in Vision.since: the background at this pixel has never been seen
   const UNKNOWN = 65535;
 
@@ -552,9 +562,9 @@
     /* Finds orientation, focal length and height of the pieces for an image of a known position: the areas
        that should show the same class must have colors that are as uniform as possible.
        corners: board corners in any order, fen: the position on the board
-       quick:   only find the orientation; returns {cost, rot, ok, g, S} and leaves this object unchanged
+       quick:   only find the orientation; returns {cost, rot, ok, empty, g, S}, leaves this object unchanged
        Otherwise returns and stores info: elev, rot, f, hs (see geometry), cost (lower is better),
-       ok (see judge) and contrast (brightness of dark squares minus black pieces, 0..255).
+       ok, empty (see judge) and contrast (brightness of dark squares minus black pieces, 0..255).
        Returns null if the corners cannot belong to a board. */
     calibrate(img, corners, fen = START, quick) {
       const sorted = sortCorners(corners);
@@ -584,7 +594,7 @@
           geo.skew * 4 +
           (brightness(3) < brightness(4) ? 5 : 0) +
           (brightness(1) < brightness(2) ? 5 : 0);
-        const r = { cost, g, S, rot, f, hs };
+        const r = { cost, g, S, labels, rot, f, hs };
         if (!best || cost < best.cost) {
           best = r;
         }
@@ -597,7 +607,7 @@
         return null;
       }
       if (quick) {
-        return { cost: best.cost, rot: best.rot, ok: this.judge(best.S), g: best.g, S: best.S };
+        return { cost: best.cost, rot: best.rot, g: best.g, S: best.S, ...this.judge(best, img) };
       }
       // Coarse search over focal length and height, then a finer one around the best values
       const rot = best.rot;
@@ -625,17 +635,114 @@
         f: best.f,
         hs: best.hs,
         cost: best.cost,
-        ok: this.judge(S),
+        ...this.judge(best, img),
         contrast: brightness(2) - brightness(4),
       };
       return this.info;
     }
 
-    /* Are white and black pieces, and light and dark squares, clearly different? If not, the corners or the
-       position are probably wrong. */
-    judge(S) {
+    /* Do the colors of a calibration {g, S, labels} fit the position?
+         ok     white and black pieces, and light and dark squares, are clearly different
+         empty  the pieces of both sides are missing, then it is never ok */
+    judge({ g, S, labels }, img) {
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
-      return brightness(3) - brightness(4) > 25 && brightness(1) - brightness(2) > 15;
+      const colorsFit = brightness(3) - brightness(4) > 25 && brightness(1) - brightness(2) > 15;
+      const shares = this.patternVisible(g, labels, img);
+      const empty = shares.length > 0 && shares.every((share) => share >= PATTERN_LIMIT);
+      return { ok: colorsFit && !empty, empty };
+    }
+
+    /* How much of the light and dark pattern of the squares shows through where the pieces should stand: near 0
+       if pieces cover it, near 1 on an empty board. Uneven light and reflections hardly matter, because light
+       and dark squares alternate everywhere. Returns one value per side, without sides that have fewer than
+       three pieces on light or on dark squares. */
+    patternVisible(g, labels, img) {
+      const newSum = () => ({ sum: 0, n: 0, squares: new Set() });
+      const ground = [newSum(), newSum()]; // free squares: dark, light
+      const pieces = [
+        [newSum(), newSum()], // white pieces on dark, on light squares
+        [newSum(), newSum()], // black pieces
+      ];
+      for (const p of g.roi) {
+        const label = labels[p];
+        let s;
+        if (label) {
+          const square = (label & 127) - 1;
+          s = pieces[label & 128 ? 0 : 1][((square >> 3) + square) & 1];
+          s.squares.add(square);
+        } else if (g.ground[p]) {
+          s = ground[g.ground[p] === 1 ? 1 : 0];
+        } else {
+          continue;
+        }
+        s.sum += img[p * 3] + img[p * 3 + 1] + img[p * 3 + 2];
+        s.n++;
+      }
+      const difference = ([dark, light]) => light.sum / light.n - dark.sum / dark.n;
+      const full = difference(ground);
+      if (!(full > 0)) {
+        return [];
+      }
+      return pieces
+        .filter((side) => side.every((s) => s.squares.size >= 3))
+        .map((side) => difference(side) / full);
+    }
+
+    /* Brings a later image to the brightness and color cast of an earlier one. The free squares are compared:
+       a large difference would mislead align(), which looks for the camera movement first.
+       labels: label image of the position in `before` */
+    matchBrightness(before, after, labels) {
+      const { g } = this;
+      const sums = [0, 0, 0, 0, 0, 0];
+      for (const p of g.roi) {
+        if (g.ground[p] && !labels[p]) {
+          for (let c = 0; c < 3; c++) {
+            sums[c] += before[p * 3 + c];
+            sums[c + 3] += after[p * 3 + c];
+          }
+        }
+      }
+      const gain = [0, 1, 2].map((c) => sums[c] / (sums[c + 3] || 1));
+      return after.map((value, i) => value * gain[i % 3]);
+    }
+
+    /* Compares the image of a calibration, which shows the position `fen`, with a later one:
+         moved  the phone or the board was moved so far that the calibration no longer fits
+         empty  there are no pieces in the later image
+         added  it shows more pieces, because some were still missing during the calibration */
+    compare(before, after, fen) {
+      const { g, w, h } = this;
+      const labels = this.render(g, boardOf(fen));
+      // Small movements are normal while somebody takes off the pieces, begin() removes them in the same way
+      const probe = Object.create(this);
+      probe.since = new Uint16Array(w * h).fill(UNKNOWN);
+      const matched = this.matchBrightness(before, after, labels);
+      const aligned = probe.align({ img: before, beam: [{ fen }] }, matched, 0, labels);
+      let free = 0;
+      let changed = 0;
+      for (const p of g.roi) {
+        if (!g.ground[p] || labels[p]) {
+          continue;
+        }
+        free++;
+        let difference = 0;
+        for (let q = p * 3; q < p * 3 + 3; q++) {
+          difference += Math.abs(before[q] - aligned[q]);
+        }
+        if (difference > 75) {
+          changed++;
+        }
+      }
+      const shares = [before, aligned].map((img) => this.patternVisible(g, labels, img));
+      const total = (sides) => sides.reduce((sum, share) => sum + share, 0);
+      const [a, b] = this.refCorners;
+      const square = Math.hypot(b[0] - a[0], b[1] - a[1]) / 8;
+      const moved = changed / free > MOVED_LIMIT || aligned.info.move > SHIFT_LIMIT * square;
+      return {
+        moved,
+        empty: !moved && shares[1].length > 0 && shares[1].every((share) => share >= PATTERN_LIMIT),
+        added: !moved && total(shares[1]) < total(shares[0]) - 0.05,
+      };
     }
 
     /* Sets the reference image. Needs calibrate() first.
@@ -651,7 +758,8 @@
       const since = (this.since = new Uint16Array(this.w * this.h).fill(UNKNOWN));
       this.emptyImg = empty;
       if (empty) {
-        const aligned = this.align({ img, beam: [{ fen }] }, empty, 0, centered);
+        const matched = this.matchBrightness(img, empty, centered);
+        const aligned = this.align({ img, beam: [{ fen }] }, matched, 0, centered);
         for (const p of g.roi) {
           since[p] = 0;
           for (let c = 0; c < 3; c++) {

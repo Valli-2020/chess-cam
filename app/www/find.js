@@ -449,6 +449,7 @@
        corners  the four board corners in pixels
        cost     see calibrate(), lower is better
        ok       the colors of pieces and squares fit the position
+       empty    there are no pieces on the board
        n        number of crossings that were found, 49 at most */
   Vision.prototype.find = function (img, fen) {
     const { w, h } = this;
@@ -473,7 +474,7 @@
           }
           const r = this.calibrate(img, corners, fen, true);
           if (r && (!best || r.cost < best.cost)) {
-            best = { corners, cost: r.cost, ok: r.ok, n: grid.n };
+            best = { corners, cost: r.cost, ok: r.ok, empty: r.empty, n: grid.n };
           }
         }
       }

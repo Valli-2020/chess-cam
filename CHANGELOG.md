@@ -3,6 +3,9 @@
 ## 5.1.1 (2026-12-31)
 
 - The update notice no longer squeezes the camera preview. It now lies over the bottom of the screen.
+- An empty board no longer passes as the starting position, even with a strong reflection on it. The app says that the pieces are missing and goes on once they are set up.
+- The picture of the empty board is no longer refused with "There still seem to be pieces on the board." It does not matter any more whether you take the pieces off before or after tapping "More precise".
+- If the phone or the board was moved before that picture, the app now says so.
 
 ## 5.1 (2026-12-31)
 

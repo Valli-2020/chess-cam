@@ -65,7 +65,7 @@ let userZoom = false; // true once the player zoomed, the search then leaves the
 let cand = null; // calibrated alignment the player has not accepted yet, see calibrate()
 let act = null; // accepted alignment that recognizes the moves, same fields as `cand`
 let beforeEdit = null; // what to restore if the player cancels a realignment
-let moved = false; // true if the phone was moved while the alignment is being checked
+let checkedImg = null; // latest image that was compared with the alignment during the check
 
 /* Opens the camera with the given device id, or the default rear camera, and starts looking for the board. */
 async function startCamera(id) {
@@ -268,20 +268,39 @@ function sampleFrame() {
   while (ring.length > (mode === 'run' ? 30 : 4)) {
     ring.shift();
   }
-  // The phone was still being moved during the check: once it stands still, look for the board again
-  if (mode === 'check' && auto === 'found') {
-    if (motion > 0.1) {
-      moved = true;
-    } else if (moved && motion < 0.02) {
-      moved = false;
-      if (changedArea(cand.img, img, cand) > 6) {
-        mode = 'align';
-        corners = null;
-        auto = 'search';
-        searchTries = 0;
-        push();
-      }
+  // Something was moved during the check: find out what, once everything stands still
+  if (mode === 'check' && motion < 0.02 && changedArea(checkedImg, img, cand) > 2) {
+    checkedImg = img;
+    if (changedArea(cand.img, img, cand) > 6) {
+      checkAgain(img).catch(console.error);
     }
+  }
+}
+
+/* The image has changed while the player checks the alignment */
+async function checkAgain(img) {
+  const id = alignRun;
+  const change = await callVision({ t: 'compare', before: cand.img, after: img, fen: expectedFen() });
+  if (id !== alignRun || mode !== 'check') {
+    return;
+  }
+  if (change.empty && cand.info.ok && (!game.on || game.result)) {
+    // The board was cleared for the picture of the empty board before tapping the button
+    messageHandlers.empty();
+  } else if (!change.moved && !change.added) {
+    return;
+  } else if (auto !== 'found') {
+    // Corners set by hand are kept, but some pieces may have been missing so far
+    if (!cand.info.ok) {
+      calibrate(false);
+    }
+  } else {
+    // The phone was still being moved, or pieces were missing: look for the board again
+    mode = 'align';
+    corners = null;
+    auto = 'search';
+    searchTries = 0;
+    push();
   }
 }
 setInterval(sampleFrame, 130);
@@ -354,6 +373,14 @@ const expectedFen = () => (game.on && !game.result ? game.fen : Vision.START);
 let searching = false; // true while searchBoard() waits for the worker
 let alignRun = 0; // counts alignment steps, a result that arrives with an old number is ignored
 
+/* Changes the message on the second device, only if it is a new one */
+function showError(text) {
+  if (errorText !== text) {
+    errorText = text;
+    push();
+  }
+}
+
 /* Looks for the board while the image is still and a second device is connected. After four failed tries it
    suggests default corners, which the player can drag into place. */
 async function searchBoard() {
@@ -393,12 +420,15 @@ async function searchBoard() {
       usedLens === lens &&
       JSON.stringify(usedView) === JSON.stringify(view)
     ) {
-      if (r) {
+      if (r && r.empty) {
+        showError('The board looks empty. Set up the pieces, then it goes on by itself.');
+      } else if (r) {
         corners = r.corners.map((p) => toFull(p, w, h, usedView));
         zoomToBoard();
         auto = 'found';
         await calibrate(true);
       } else {
+        showError('');
         if (++searchTries === 2 && !userZoom && view.z > 1) {
           setView({ z: 1, cx: 0.5, cy: 0.5 });
           push();
@@ -497,7 +527,7 @@ async function calibrate(isAuto) {
       lens,
       hw,
     };
-    moved = false;
+    checkedImg = img;
     mode = 'check';
   } catch (e) {
     if (id !== alignRun) {
@@ -710,7 +740,7 @@ function cameraState() {
     back: !!beforeEdit,
     info:
       (mode === 'check' || mode === 'empty' || mode === 'refill') && cand
-        ? { elev: cand.info.elev, ok: cand.info.ok, contrast: cand.info.contrast }
+        ? { elev: cand.info.elev, ok: cand.info.ok, empty: cand.info.empty, contrast: cand.info.contrast }
         : null,
     ev: track ? sliderRange(capabilities.exposureCompensation, 'exposureCompensation') : null,
     fd:
@@ -828,7 +858,7 @@ const messageHandlers = {
 
   /* Search for the board again */
   find() {
-    if (!canTune()) {
+    if (!canTune() && mode !== 'empty') {
       return;
     }
     alignRun++;
@@ -848,6 +878,7 @@ const messageHandlers = {
     }
     alignRun++;
     auto = 'off';
+    errorText = '';
     if (!corners) {
       setDefaultCorners();
     }
@@ -902,8 +933,14 @@ const messageHandlers = {
       if (id !== alignRun || mode !== 'empty' || !img) {
         return;
       }
-      if (changedArea(cand.img, img, cand) < 8) {
-        errorText = 'There still seem to be pieces on the board.';
+      const change = await callVision({ t: 'compare', before: cand.img, after: img, fen: expectedFen() });
+      if (id !== alignRun || mode !== 'empty') {
+        return;
+      }
+      if (!change.empty) {
+        errorText = change.moved
+          ? 'The phone or the board has moved. Put the pieces back and align again.'
+          : 'There still seem to be pieces on the board.';
         return push();
       }
       cand.empty = img;

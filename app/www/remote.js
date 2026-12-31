@@ -452,10 +452,7 @@ function Remote(opts) {
             cam.err ||
             "Take all pieces off the board. Don't move the phone or the board, and keep your hands out of the picture.",
           tone: cam.err ? 'warn' : '',
-          buttons: [
-            ['shoot', 'Capture', 1],
-            ['accept', 'Skip'],
-          ],
+          buttons: [['shoot', 'Capture', 1], ['accept', 'Skip'], ...(cam.err ? [['find', 'Realign']] : [])],
         };
       case 'refill':
         return {
@@ -521,9 +518,11 @@ function Remote(opts) {
     if (!info.ok) {
       return {
         title,
-        text: inGame
-          ? "This doesn't match the position in the game. Check the pieces or the corners."
-          : "This doesn't look like the starting position.",
+        text: info.empty
+          ? 'The board looks empty. Set up the pieces, then it goes on by itself.'
+          : inGame
+            ? "This doesn't match the position in the game. Check the pieces or the corners."
+            : "This doesn't look like the starting position.",
         tone: 'warn',
         buttons,
       };

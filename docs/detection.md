@@ -30,6 +30,8 @@ A move counts as certain if it is more than 1 point ahead of the next best expla
 | `ABS` | 0.2 | weight of the comparison with the complete position |
 | `SPR` | 0.8 | weight of the look of the piece |
 | `WIDE`, `NMAX` | 4, 120 | noise model |
+| `PATTERN_LIMIT` | 0.55 | how much of the pattern of the squares may show where pieces should stand, above it the board is empty |
+| `MOVED_LIMIT`, `SHIFT_LIMIT` | 0.18, 0.3 | when the phone counts as moved before the picture of the empty board |
 
 Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improves one picture easily makes another one worse.
 

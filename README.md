@@ -180,6 +180,7 @@ Every game has a log with pictures from the camera. It stays on the camera phone
 |---|---|
 | The second device cannot open the page | Both devices must be in the same Wi-Fi. Guest networks often block connections between devices, use the hotspot instead |
 | The board is not found | More light, a steeper angle, all pieces in the starting position. Or set the four corners by hand |
+| "The board looks empty" appears | Set up all pieces in the starting position first. The picture of the empty board comes after the outlines fit |
 | Moves are often uncertain | Take a picture of the empty board when aligning the camera ("More precise"), avoid shadows and reflections |
 | "Did the camera move?" appears | Tap the message and align the camera again |
 | Saved games are missing | Another app uses port 8088, so ChessCam had to use a different one. Close that app and restart ChessCam |

@@ -40,6 +40,12 @@ for (const name of ['wide', 'normal', 'normal2', 'flash']) {
   };
   console.log(name, 'found', found.ok, found.n, ms, 'ms', JSON.stringify(info));
   console.log(`  light ${color(1)} | dark ${color(2)} | white ${color(3)} | black ${color(4)}`);
+  // Without the pieces the same board must not pass as the starting position
+  const empty = vision.find(vision.prep(fs.readFileSync(file.replace('_start_', '_empty_'))));
+  console.log(`  empty board: ${empty && empty.empty && !empty.ok ? 'recognized' : 'NOT RECOGNIZED'}`);
+  if (!empty || !empty.empty || empty.ok) {
+    process.exitCode = 1;
+  }
   if (save) {
     const corners = found.corners.map((p) => [p[0] / WIDTH, p[1] / HEIGHT]);
     fs.writeFileSync(path.join(__dirname, 'corners', `${name}.json`), JSON.stringify({ c: corners }));
