@@ -53,6 +53,8 @@ window.App = {
 };
 """
 
+RELEASE_NOTES = "\n".join(["- A change that needs a longer explanation, which does not fit into one line."] * 5)
+
 FINISHED_GAME = ".rv-games > button >> text=1-0"
 UNFINISHED_GAME = ".rv-games > button >> text=unfinished"
 INFO = "document.querySelector('.rv-info').innerText"
@@ -65,6 +67,27 @@ DEVICES = (  # name, width, height, touch screen
     ("phone-landscape", 844, 390, True),
     ("small-phone", 360, 740, True),
 )
+
+
+def check_update_card(cam):
+    """The update notice lies over the page: it fits on the screen and takes no space from the preview."""
+    preview = "$('pre').getBoundingClientRect().height"
+    card = "(() => { const r = $('update').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] })()"
+    # Show a QR code even if this computer has no address in a local network
+    cam.evaluate("window.realGetUrls = getUrls; window.realUrls = urls; getUrls = () => {}; 0")
+    cam.evaluate("urls = ['http://192.168.1.23:8088/?k=abcdefghij1234567890']; ui()")
+    for width, height in ((360, 729), (412, 860)):
+        cam.set_viewport_size({"width": width, "height": height})
+        before = cam.evaluate(preview)
+        cam.evaluate("notes => onUpdate({ state: 'available', version: '99', notes, url: '' })", RELEASE_NOTES)
+        left, top, right, bottom = cam.evaluate(card)
+        qr_code_end = cam.evaluate("$('qr').getBoundingClientRect().bottom")
+        size = f"{width}x{height}"
+        check_equal(f"update card, {size}: preview keeps its size", cam.evaluate(preview), before)
+        check(f"update card, {size}: on the screen", left >= 0 and right <= width and bottom <= height)
+        check(f"update card, {size}: QR code and address stay visible", top >= qr_code_end, f"{top:.0f}")
+        cam.evaluate("closeUpdate()")
+    cam.evaluate("getUrls = realGetUrls; urls = realUrls; ui()")
 
 
 def check_list(cam):
@@ -192,6 +215,7 @@ def test(session):
     check("camera phone shows a six-digit code", len(code) == 6 and code.isdigit())
     screenshot(cam, "past-1-code")
 
+    check_update_card(cam)
     check_list(cam)
     check_analysis(cam)
     check_sharing(cam)

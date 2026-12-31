@@ -18,7 +18,7 @@ body {
   user-select: none;
 }
 body {
-  overflow-y: auto; /* on small screens the QR code and the update notice do not fit together */
+  overflow-y: auto; /* on very small screens the QR code and the buttons do not fit together */
   display: flex;
   flex-direction: column;
   padding: max(14px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
@@ -98,13 +98,22 @@ h1 {
   object-fit: contain;
 }
 
-/* Update notice */
+/* Update notice: lies over the bottom of the page, so that it takes no space from the camera preview */
 #update {
+  position: fixed;
+  z-index: 10;
+  left: 12px;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  max-width: 480px;
+  margin: 0 auto;
   display: grid;
   gap: 10px;
-  background: #1a1a1c;
-  border-radius: 14px;
+  background: #1f1f22;
+  border: 1px solid #38383d;
+  border-radius: 16px;
   padding: 14px 16px;
+  box-shadow: 0 8px 40px 12px #000;
 }
 #update h2 {
   font-size: 17px;
@@ -116,9 +125,16 @@ h1 {
   overflow-wrap: anywhere;
 }
 #update .notes {
-  max-height: 6em;
-  overflow-y: auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
   white-space: pre-line;
+}
+@media (max-height: 640px) {
+  #update .notes {
+    display: none; /* keep the QR code visible, "What's new" shows the notes */
+  }
 }
 #update .bar {
   height: 4px;
@@ -138,9 +154,12 @@ h1 {
 }
 #update .acts button {
   flex: auto;
-  padding: 10px 12px;
+  padding: 10px;
   font-size: 16px;
   white-space: nowrap;
+}
+#update .acts button:not(.pri) {
+  background: #35353a;
 }
 #btns {
   display: flex;

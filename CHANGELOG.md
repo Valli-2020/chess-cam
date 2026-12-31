@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.1.1 (2026-12-31)
+
+- The update notice no longer squeezes the camera preview. It now lies over the bottom of the screen.
+
 ## 5.1 (2026-12-31)
 
 - The R key no longer throws away a running game. Like the reset button, it first pauses the clock and only starts a new game when the clock is stopped.
