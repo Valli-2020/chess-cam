@@ -1,101 +1,680 @@
-/* Kamera-Fernsteuerung auf dem zweiten Gerät: Livebild, Zoom, Ecken, Helligkeit, Fokus.
-   Alle Ecken- und Ansichtskoordinaten beziehen sich auf das ganze Kamerabild bei 1× (0..1). */
-function Remote(opts){
-  const el=document.createElement('div');el.className='rm';el.hidden=true;
-  el.innerHTML=`<header><b></b><button data-a="close" aria-label="Schließen">✕</button></header>
-  <div class="rm-stage"><canvas></canvas><p class="rm-wait">Warte auf das Kamerabild …</p></div>
-  <div class="rm-pan"><div class="rm-zoom" role="group" aria-label="Zoom"></div>
-  <p class="rm-txt" aria-live="polite"></p>
-  <div class="rm-btns"></div>
-  <div class="rm-set"><label data-k="ev">Helligkeit<input type="range" aria-label="Helligkeit"></label><label data-k="fd">Fokus<input type="range" aria-label="Fokus"><button data-a="af">Auto</button></label><button data-a="lens">Objektiv wechseln</button></div></div>`;
+/* Remote control for the camera, shown on the second device: live view, zoom, board corners, brightness
+   and focus.
+   Coordinates: corners and views refer to the whole camera image at 1× zoom, from 0 to 1 on both axes.
+   A view {z, cx, cy} shows the part of that image centered on (cx, cy) with a size of 1/z. */
+
+/* opts: send(msg), key (access key), peers() -> number of connected camera phones, onclose() */
+function Remote(opts) {
+  const el = document.createElement('div');
+  el.className = 'rm';
+  el.hidden = true;
+  el.innerHTML = `
+    <header><b></b><button data-a="close" aria-label="Close">✕</button></header>
+    <div class="rm-stage">
+      <canvas></canvas>
+      <p class="rm-wait">Waiting for the camera image…</p>
+    </div>
+    <div class="rm-pan">
+      <div class="rm-zoom" role="group" aria-label="Zoom"></div>
+      <p class="rm-txt" aria-live="polite"></p>
+      <div class="rm-btns"></div>
+      <div class="rm-set">
+        <label data-k="ev">
+          Brightness
+          <input type="range" aria-label="Brightness">
+        </label>
+        <label data-k="fd">
+          Focus
+          <input type="range" aria-label="Focus">
+          <button data-a="af">Auto</button>
+        </label>
+        <button data-a="lens">Switch lens</button>
+      </div>
+    </div>`;
   document.body.append(el);
-  const q=s=>el.querySelector(s),cv=q('canvas'),x=cv.getContext('2d'),dpr=Math.min(3,devicePixelRatio||1);
-  let st=null,cam=null,bmp=null,fv=null,asp=.75,lv=null,corners=null,drag=null,loop=0,seq=0,hold=0;
-  const ptr=new Map();
-  const V=()=>lv||fv||{z:1,cx:.5,cy:.5};
-  const toPx=(p,v=V())=>[((p[0]-v.cx)*v.z+.5)*cv.width,((p[1]-v.cy)*v.z+.5)*cv.height];
-  const toFull=(X,Y,v=V())=>[(X/cv.width-.5)/v.z+v.cx,(Y/cv.height-.5)/v.z+v.cy];
-  const editable=()=>cam&&cam.mode==='align';
-  function clampV(v){const zm=cam&&cam.zmin||1;v.z=Math.max(zm,Math.min(4,v.z));const m=.5/Math.min(1,v.z<1?zm:1),r=.5/v.z;for(const k of['cx','cy'])v[k]=Math.max(.5-m+r,Math.min(.5+m-r,v[k]));return v}
-  let zt=0,zp=0;function sendView(end){const f=()=>{zt=Date.now();opts.send({t:'zoom',...lv})};clearTimeout(zp);if(end||Date.now()-zt>140)f();else zp=setTimeout(f,140);hold=Date.now()}
-  function draw(){
-    if(el.hidden)return;const W=cv.width,H=cv.height;x.fillStyle='#000';x.fillRect(0,0,W,H);
-    if(bmp&&fv){const a=toPx([fv.cx-.5/fv.z,fv.cy-.5/fv.z]),b=toPx([fv.cx+.5/fv.z,fv.cy+.5/fv.z]);x.imageSmoothingQuality='high';x.drawImage(bmp,a[0],a[1],b[0]-a[0],b[1]-a[1])}
-    if(!editable()||!corners)return;
-    const P=corners.map(p=>toPx(p));x.strokeStyle='#ffd23f';x.lineWidth=1.2*dpr;
-    const g=new Vision(W,H).geometry(Vision.sortCorners(P),0,.8,1);
-    if(g)for(let i=0;i<=8;i++)for(const [a,b] of[[g.P(i,0,0),g.P(i,8,0)],[g.P(0,i,0),g.P(8,i,0)]]){x.beginPath();x.moveTo(...a);x.lineTo(...b);x.stroke()}
-    for(const p of P){x.beginPath();x.arc(p[0],p[1],11*dpr,0,7);x.fillStyle='#0008';x.fill();x.lineWidth=3*dpr;x.stroke()}
-    if(drag!=null&&bmp){const p=P[drag],R=62*dpr,cx=p[0]<W/2?W-R-8*dpr:R+8*dpr,cy=R+8*dpr,k=3;x.save();x.beginPath();x.arc(cx,cy,R,0,7);x.clip();x.fillStyle='#000';x.fillRect(cx-R,cy-R,2*R,2*R);
-      const a=toPx([fv.cx-.5/fv.z,fv.cy-.5/fv.z]),b=toPx([fv.cx+.5/fv.z,fv.cy+.5/fv.z]);x.drawImage(bmp,cx+(a[0]-p[0])*k,cy+(a[1]-p[1])*k,(b[0]-a[0])*k,(b[1]-a[1])*k);x.restore();
-      x.lineWidth=2.5*dpr;x.beginPath();x.arc(cx,cy,R,0,7);x.stroke();x.lineWidth=1.3*dpr;const c=14*dpr;x.beginPath();x.moveTo(cx-c,cy);x.lineTo(cx+c,cy);x.moveTo(cx,cy-c);x.lineTo(cx,cy+c);x.stroke()}
+  const query = (selector) => el.querySelector(selector);
+  const canvas = query('canvas');
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(3, devicePixelRatio || 1);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  let state = null; // latest state message from the camera phone
+  let cam = null; // its camera part: mode, corners, sliders, ...
+  let frame = null; // latest camera image as ImageBitmap
+  let frameView = null; // view that image was taken with
+  let aspect = 0.75; // width / height of the camera image
+  let localView = null; // view chosen here that the camera phone has not caught up with yet
+  let corners = null; // corners shown here, may be ahead of the camera phone while dragging
+  let dragIndex = null; // corner being dragged
+  let loopId = 0; // increased to stop the running frame loop
+  let frameSeq = 0; // number of the latest image, so the server only sends newer ones
+  let lastViewChange = 0; // time of the last zoom or pan done here
+
+  const currentView = () => localView || frameView || { z: 1, cx: 0.5, cy: 0.5 };
+  // Camera image coordinates (0..1) to canvas pixels and back
+  const toCanvas = (p, view = currentView()) => [
+    ((p[0] - view.cx) * view.z + 0.5) * canvas.width,
+    ((p[1] - view.cy) * view.z + 0.5) * canvas.height,
+  ];
+  const toImage = (x, y, view = currentView()) => [
+    (x / canvas.width - 0.5) / view.z + view.cx,
+    (y / canvas.height - 0.5) / view.z + view.cy,
+  ];
+  const inAlignMode = () => cam && cam.mode === 'align';
+
+  /* ---------- Zoom and pan ---------- */
+
+  /* Keeps a view inside the camera image. Below 1× a wide lens sees more than the image at 1×, so the
+     allowed area grows with it. Changes and returns `view`. */
+  function clampView(view) {
+    const minZoom = (cam && cam.zmin) || 1;
+    view.z = Math.max(minZoom, Math.min(4, view.z));
+    const halfImage = 0.5 / Math.min(1, view.z < 1 ? minZoom : 1);
+    const halfView = 0.5 / view.z;
+    for (const axis of ['cx', 'cy']) {
+      view[axis] = Math.max(0.5 - halfImage + halfView, Math.min(0.5 + halfImage - halfView, view[axis]));
+    }
+    return view;
   }
-  function size(){const s=q('.rm-stage').getBoundingClientRect();if(!s.width)return;const k=Math.min(s.width,s.height*asp);cv.style.width=k+'px';cv.style.height=k/asp+'px';cv.width=Math.round(k*dpr);cv.height=Math.round(k/asp*dpr);draw()}
-  addEventListener('resize',size);new ResizeObserver(size).observe(q('.rm-stage'));
-  async function run(id){
-    let beat=0;
-    while(id===loop&&!el.hidden){
-      if(Date.now()-beat>1500){beat=Date.now();opts.send({t:'view'})}
-      try{const r=await fetch('/api/frame?role=clock&k='+encodeURIComponent(opts.key)+'&n='+seq);
-        if(r.status===200){seq=+r.headers.get('X-Seq');const v=r.headers.get('X-View').split(',').map(Number),b=await createImageBitmap(await r.blob());bmp&&bmp.close&&bmp.close();bmp=b;fv={z:v[0],cx:v[1],cy:v[2]};
-          if(Math.abs(b.width/b.height-asp)>.01){asp=b.width/b.height;size()}q('.rm-wait').hidden=true;
-          if(lv&&!ptr.size&&Date.now()-hold>900)lv=null;draw()}
-        else if(r.status!==204)await new Promise(r=>setTimeout(r,700))}
-      catch(e){await new Promise(r=>setTimeout(r,700))}
+
+  /* View with the given zoom in which the image point `anchor` lies at canvas pixel `pixel` */
+  function viewAround(zoom, view, anchor, pixel) {
+    const { z } = clampView({ z: zoom, cx: view.cx, cy: view.cy });
+    return clampView({
+      z,
+      cx: anchor[0] - (pixel[0] / canvas.width - 0.5) / z,
+      cy: anchor[1] - (pixel[1] / canvas.height - 0.5) / z,
+    });
+  }
+
+  let zoomSentAt = 0;
+  let zoomTimer = 0;
+
+  /* Sends the local view to the camera phone, at most every 140 ms unless `immediately` is set */
+  function sendView(immediately) {
+    const send = () => {
+      zoomSentAt = Date.now();
+      opts.send({ t: 'zoom', ...localView });
+    };
+    clearTimeout(zoomTimer);
+    if (immediately || Date.now() - zoomSentAt > 140) {
+      send();
+    } else {
+      zoomTimer = setTimeout(send, 140);
+    }
+    lastViewChange = Date.now();
+  }
+
+  /* ---------- Drawing ---------- */
+
+  /* Canvas pixels of the top left and bottom right corner of the latest camera image */
+  function frameBounds() {
+    const half = 0.5 / frameView.z;
+    return [
+      toCanvas([frameView.cx - half, frameView.cy - half]),
+      toCanvas([frameView.cx + half, frameView.cy + half]),
+    ];
+  }
+
+  function draw() {
+    if (el.hidden) {
+      return;
+    }
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (frame && frameView) {
+      const [a, b] = frameBounds();
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(frame, a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    }
+    if (!inAlignMode() || !corners) {
+      return;
+    }
+    const points = corners.map((p) => toCanvas(p));
+    ctx.strokeStyle = '#ffd23f';
+    drawGrid(points);
+    drawHandles(points);
+    if (dragIndex != null && frame) {
+      drawMagnifier(points[dragIndex]);
     }
   }
-  const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
-  let g0=null;
-  cv.addEventListener('pointerdown',e=>{if(!editable()&&!(cam&&cam.mode==='check'))return;e.preventDefault();try{cv.setPointerCapture(e.pointerId)}catch(x){}const p=pos(e);ptr.set(e.pointerId,p);drag=null;
-    if(ptr.size===1&&editable()&&corners){let b=-1,bd=34*dpr;corners.forEach((c,i)=>{const a=toPx(c),d=Math.hypot(a[0]-p[0],a[1]-p[1]);if(d<bd){bd=d;b=i}});if(b>=0){drag=b;const a=toPx(corners[b]);g0={off:[a[0]-p[0],a[1]-p[1]]};draw();return}}
-    g0={v:{...V()},p:[...ptr.values()].map(a=>a.slice())}});
-  cv.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId))return;const p=pos(e);ptr.set(e.pointerId,p);
-    if(drag!=null){corners[drag]=toFull(p[0]+g0.off[0],p[1]+g0.off[1]);draw();return}
-    if(!g0||!g0.v)return;const N=[...ptr.values()],v=g0.v;
-    if(N.length>=2&&g0.p.length>=2){const d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),m=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2],z=v.z*d(N[0],N[1])/Math.max(1,d(g0.p[0],g0.p[1])),a=toFull(...m(g0.p[0],g0.p[1]),v),c=m(N[0],N[1]);
-      const t=clampV({z,cx:v.cx,cy:v.cy});lv=clampV({z:t.z,cx:a[0]-(c[0]/cv.width-.5)/t.z,cy:a[1]-(c[1]/cv.height-.5)/t.z})}
-    else{const dx=(p[0]-g0.p[0][0])/cv.width/v.z,dy=(p[1]-g0.p[0][1])/cv.height/v.z;if(!g0.go&&Math.hypot(p[0]-g0.p[0][0],p[1]-g0.p[0][1])<8*dpr)return;g0.go=true;lv=clampV({z:v.z,cx:v.cx-dx,cy:v.cy-dy})}
-    g0.moved=true;sendView();draw();chips()});
-  cv.addEventListener('wheel',e=>{if(!cam||cam.mode!=='align'&&cam.mode!=='check')return;e.preventDefault();const p=pos(e),v=V(),a=toFull(p[0],p[1],v),t=clampV({z:v.z*Math.exp(-e.deltaY*.0015),cx:v.cx,cy:v.cy});
-    lv=clampV({z:t.z,cx:a[0]-(p[0]/cv.width-.5)/t.z,cy:a[1]-(p[1]/cv.height-.5)/t.z});sendView();draw();chips()},{passive:false});
-  const up=e=>{if(!ptr.delete(e.pointerId))return;if(drag!=null){drag=null;opts.send({t:'corners',c:corners});draw()}else if(g0&&g0.moved)sendView(true);
-    g0=ptr.size?{v:{...V()},p:[...ptr.values()].map(a=>a.slice())}:null};
-  cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
-  function chips(){const box=q('.rm-zoom'),zm=cam&&cam.zmin||1,L=(zm<1?[zm]:[]).concat([1,1.5,2,3]),z=V().z,key=L.join();box.hidden=!cam||cam.mode!=='align'&&cam.mode!=='check';
-    if(box.dataset.k!==key){box.dataset.k=key;box.innerHTML=L.map(v=>`<button data-z="${v}">${String(Math.round(v*10)/10).replace('.',',')}×</button>`).join('')+'<span></span>'}
-    box.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',Math.abs(b.dataset.z-z)<.04));box.querySelector('span').textContent=z.toFixed(1).replace('.',',')+'×'}
-  let btnKey='';
-  function ui(){
-    if(el.hidden)return;let t='Kamera',m='',c='',B=[];const M=cam&&cam.mode,game=st&&st.on&&!st.result;
-    if(!cam||opts.peers()<1)m='Keine Verbindung zum Kamera-Handy. Ist die App dort offen?';
-    else if(M==='err'){m=cam.err;c='warn'}
-    else if(M==='start')m='Die Kamera startet …';
-    else if(M==='busy')m='Rechne …';
-    else if(M==='align'){t='Kamera ausrichten';const s=cam.auto==='search';
-      m=cam.err||(s&&!cam.corners?'Suche das Brett … Es muss ganz im Bild sein, '+(game?'mit den Figuren wie im Spiel.':'mit den Figuren in Grundstellung.'):'Zieh die gelben Punkte auf die Ecken der 64 Felder, nicht auf den Holzrand. Mit zwei Fingern oder dem Mausrad zoomst du.');c=cam.err?'warn':'';
-      if(cam.corners)B.push(['apply','Übernehmen',1]);if(!s)B.push(['find','Brett suchen']);else if(!cam.corners)B.push(['hand','Ecken selbst setzen'])}
-    else if(M==='check'){t='Passen die blauen Umrisse?';const i=cam.info,e=Math.round(i.elev);
-      if(!i.ok){m=game?'Das passt nicht zur Stellung im Spiel. Prüf die Figuren oder die Ecken.':'Das sieht nicht nach Grundstellung aus.';c='warn'}
-      else{m='Blickwinkel '+e+'°'+(e<35?': zu flach. Stell das Kamera-Handy höher.':e<45?': knapp. Steiler wäre sicherer.':': gut.')+(i.contrast<8&&!game?' Dunkle Figuren und Felder sehen fast gleich aus. Mit einem Bild vom leeren Brett klappt es zuverlässiger.':'');c=e>=45?'ok':'warn'}
-      B.push(['accept',game?'Weiterspielen':'Weiter zur Uhr',1],['edit','Ecken ändern']);if(i.ok&&!game)B.push(['empty','Genauer machen: leeres Brett aufnehmen'])}
-    else if(M==='empty'){t='Leeres Brett aufnehmen';m=cam.err||'Nimm alle Figuren vom Brett. Lass Handy und Brett dabei stehen und nimm die Hände aus dem Bild.';c=cam.err?'warn':'';B.push(['shoot','Aufnehmen',1],['accept','Überspringen'])}
-    else if(M==='refill'){t='Figuren wieder aufstellen';m=game?'Stell die Figuren wieder so hin wie im Spiel, dann geht es weiter.':'Stell die Grundstellung wieder auf. Die blauen Umrisse zeigen, wohin.';c='';B.push(['accept',game?'Weiterspielen':'Weiter zur Uhr',1])}
-    else if(M==='run'){t='Livebild';m='Die blauen Umrisse sollten auf den Figuren liegen.';B.push(['close','Zurück zur Uhr',1],['edit','Neu ausrichten'])}
-    q('header b').textContent=t;q('.rm-txt').textContent=m;q('.rm-txt').className='rm-txt '+c;
-    const k=JSON.stringify(B);if(k!==btnKey){btnKey=k;q('.rm-btns').innerHTML=B.map(b=>`<button data-a="${b[0]}" class="${b[2]?'pri':''}">${b[1]}</button>`).join('')}
-    const act=M==='align'||M==='check',S=(k,o)=>{const l=q(`[data-k=${k}]`),i=l.querySelector('input');l.hidden=!act||!o;if(o&&document.activeElement!==i){i.min=o.min;i.max=o.max;i.step=o.step||'any';i.value=o.val}};
-    S('ev',cam&&cam.ev);S('fd',cam&&cam.fd);q('[data-a=lens]').hidden=!act||!(cam.lenses>1);chips();draw();
+
+  /* Lines between the 64 squares, in the perspective given by the four corners */
+  function drawGrid(points) {
+    ctx.lineWidth = 1.2 * dpr;
+    const geometry = new Vision(canvas.width, canvas.height).geometry(Vision.sortCorners(points), 0, 0.8, 1);
+    if (!geometry) {
+      return;
+    }
+    for (let i = 0; i <= 8; i++) {
+      for (const [a, b] of [
+        [geometry.P(i, 0, 0), geometry.P(i, 8, 0)],
+        [geometry.P(0, i, 0), geometry.P(8, i, 0)],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+        ctx.stroke();
+      }
+    }
   }
-  let rt=0;el.addEventListener('input',e=>{const l=e.target.closest('[data-k]');if(!l)return;const v=+e.target.value;clearTimeout(rt);rt=setTimeout(()=>opts.send({t:'set',k:l.dataset.k,v}),80)});
-  el.addEventListener('change',e=>e.target.blur());
-  el.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.a;
-    if(b.dataset.z){const v=V(),z=+b.dataset.z;let f=[v.cx,v.cy];if(cam.corners)f=[0,1].map(k=>cam.corners.reduce((s,p)=>s+p[k],0)/4);lv=clampV({z,cx:f[0],cy:f[1]});sendView(true);draw();chips();return}
-    if(a==='close'){if(cam&&cam.back)opts.send({t:'cancel'});close();return}
-    if(a==='accept'){opts.send({t:'accept'});close();return}
-    if(a==='af')opts.send({t:'set',k:'af'});else if(a)opts.send({t:a})});
-  function close(){el.hidden=true;loop++;opts.onclose&&opts.onclose()}
-  return{
-    open(){if(!el.hidden)return;el.hidden=false;lv=null;btnKey='';size();ui();run(++loop)},close,
-    update(s){st=s;cam=s&&s.cam;if(drag==null)corners=cam&&cam.corners?cam.corners.map(p=>p.slice()):null;ui()},refresh:ui,
-    get opened(){return!el.hidden}};
+
+  function drawHandles(points) {
+    for (const p of points) {
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 11 * dpr, 0, 7);
+      ctx.fillStyle = '#0008';
+      ctx.fill();
+      ctx.lineWidth = 3 * dpr;
+      ctx.stroke();
+    }
+  }
+
+  /* Round 3× magnifier with crosshairs for the dragged corner, which is hidden under the finger. It sits
+     at the top, on the side away from the corner. */
+  function drawMagnifier(p) {
+    const radius = 62 * dpr;
+    const x = p[0] < canvas.width / 2 ? canvas.width - radius - 8 * dpr : radius + 8 * dpr;
+    const y = radius + 8 * dpr;
+    const scale = 3;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 7);
+    ctx.clip();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+    const [a, b] = frameBounds();
+    ctx.drawImage(
+      frame,
+      x + (a[0] - p[0]) * scale,
+      y + (a[1] - p[1]) * scale,
+      (b[0] - a[0]) * scale,
+      (b[1] - a[1]) * scale,
+    );
+    ctx.restore();
+    ctx.lineWidth = 2.5 * dpr;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 7);
+    ctx.stroke();
+    ctx.lineWidth = 1.3 * dpr;
+    const arm = 14 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(x - arm, y);
+    ctx.lineTo(x + arm, y);
+    ctx.moveTo(x, y - arm);
+    ctx.lineTo(x, y + arm);
+    ctx.stroke();
+  }
+
+  /* Fits the canvas into the stage, keeping the aspect ratio of the camera image */
+  function resize() {
+    const stage = query('.rm-stage').getBoundingClientRect();
+    if (!stage.width) {
+      return;
+    }
+    const width = Math.min(stage.width, stage.height * aspect);
+    canvas.style.width = width + 'px';
+    canvas.style.height = width / aspect + 'px';
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round((width / aspect) * dpr);
+    draw();
+  }
+  addEventListener('resize', resize);
+  new ResizeObserver(resize).observe(query('.rm-stage'));
+
+  /* ---------- Live view ---------- */
+
+  function showFrame(bitmap, view) {
+    if (frame && frame.close) {
+      frame.close();
+    }
+    frame = bitmap;
+    frameView = { z: view[0], cx: view[1], cy: view[2] };
+    if (Math.abs(bitmap.width / bitmap.height - aspect) > 0.01) {
+      aspect = bitmap.width / bitmap.height;
+      resize();
+    }
+    query('.rm-wait').hidden = true;
+    // The camera phone has had time to apply the zoom chosen here, so follow its view again
+    if (localView && !pointers.size && Date.now() - lastViewChange > 900) {
+      localView = null;
+    }
+    draw();
+  }
+
+  /* Fetches camera images until the panel is closed. The server holds each request until there is a new
+     image (or answers 204). The `view` message tells the camera phone that somebody is watching. */
+  async function runFrameLoop(id) {
+    let viewSentAt = 0;
+    while (id === loopId && !el.hidden) {
+      if (Date.now() - viewSentAt > 1500) {
+        viewSentAt = Date.now();
+        opts.send({ t: 'view' });
+      }
+      try {
+        const response = await fetch(
+          '/api/frame?role=clock&k=' + encodeURIComponent(opts.key) + '&n=' + frameSeq,
+        );
+        if (response.status === 200) {
+          frameSeq = +response.headers.get('X-Seq');
+          const view = response.headers.get('X-View').split(',').map(Number);
+          showFrame(await createImageBitmap(await response.blob()), view);
+        } else if (response.status !== 204) {
+          await sleep(700);
+        }
+      } catch (e) {
+        await sleep(700);
+      }
+    }
+  }
+
+  /* ---------- Touch and mouse ---------- */
+
+  const pointers = new Map(); // pointer id -> canvas position
+  /* Current gesture. Dragging a corner: {offset}, distance from the finger to the corner.
+     Zoom and pan: {view, points, panning, moved}, with the view and pointer positions at the start. */
+  let gesture = null;
+  const pointerPosition = (e) => {
+    const box = canvas.getBoundingClientRect();
+    return [
+      ((e.clientX - box.left) * canvas.width) / box.width,
+      ((e.clientY - box.top) * canvas.height) / box.height,
+    ];
+  };
+  const startViewGesture = () => ({
+    view: { ...currentView() },
+    points: [...pointers.values()].map((p) => p.slice()),
+  });
+
+  /* Index of the corner within reach of a finger, -1 if there is none */
+  function cornerAt(position) {
+    let best = -1;
+    let bestDistance = 34 * dpr;
+    corners.forEach((corner, i) => {
+      const p = toCanvas(corner);
+      const distance = Math.hypot(p[0] - position[0], p[1] - position[1]);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!inAlignMode() && !(cam && cam.mode === 'check')) {
+      return;
+    }
+    e.preventDefault();
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch (error) {}
+    const position = pointerPosition(e);
+    pointers.set(e.pointerId, position);
+    dragIndex = null;
+    if (pointers.size === 1 && inAlignMode() && corners) {
+      const index = cornerAt(position);
+      if (index >= 0) {
+        dragIndex = index;
+        const p = toCanvas(corners[index]);
+        gesture = { offset: [p[0] - position[0], p[1] - position[1]] };
+        draw();
+        return;
+      }
+    }
+    gesture = startViewGesture();
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) {
+      return;
+    }
+    const position = pointerPosition(e);
+    pointers.set(e.pointerId, position);
+    if (dragIndex != null) {
+      corners[dragIndex] = toImage(position[0] + gesture.offset[0], position[1] + gesture.offset[1]);
+      draw();
+      return;
+    }
+    if (!gesture || !gesture.view) {
+      return;
+    }
+    const now = [...pointers.values()];
+    const { view: startView, points: start } = gesture;
+    if (now.length >= 2 && start.length >= 2) {
+      // Pinch: the point between the fingers stays between the fingers
+      const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const middle = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const zoom = (startView.z * distance(now[0], now[1])) / Math.max(1, distance(start[0], start[1]));
+      const anchor = toImage(...middle(start[0], start[1]), startView);
+      localView = viewAround(zoom, startView, anchor, middle(now[0], now[1]));
+    } else {
+      const dx = (position[0] - start[0][0]) / canvas.width / startView.z;
+      const dy = (position[1] - start[0][1]) / canvas.height / startView.z;
+      // Ignore the small movements of a tap
+      if (!gesture.panning && Math.hypot(position[0] - start[0][0], position[1] - start[0][1]) < 8 * dpr) {
+        return;
+      }
+      gesture.panning = true;
+      localView = clampView({ z: startView.z, cx: startView.cx - dx, cy: startView.cy - dy });
+    }
+    gesture.moved = true;
+    sendView();
+    draw();
+    updateZoomButtons();
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (!cam || (cam.mode !== 'align' && cam.mode !== 'check')) {
+        return;
+      }
+      e.preventDefault();
+      const position = pointerPosition(e);
+      const view = currentView();
+      const anchor = toImage(position[0], position[1], view);
+      localView = viewAround(view.z * Math.exp(-e.deltaY * 0.0015), view, anchor, position);
+      sendView();
+      draw();
+      updateZoomButtons();
+    },
+    { passive: false },
+  );
+
+  const endPointer = (e) => {
+    if (!pointers.delete(e.pointerId)) {
+      return;
+    }
+    if (dragIndex != null) {
+      dragIndex = null;
+      opts.send({ t: 'corners', c: corners });
+      draw();
+    } else if (gesture && gesture.moved) {
+      sendView(true);
+    }
+    // One finger may stay down after a pinch and go on panning
+    gesture = pointers.size ? startViewGesture() : null;
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  /* ---------- Controls ---------- */
+
+  function updateZoomButtons() {
+    const box = query('.rm-zoom');
+    const minZoom = (cam && cam.zmin) || 1;
+    const levels = (minZoom < 1 ? [minZoom] : []).concat([1, 1.5, 2, 3]);
+    const { z } = currentView();
+    const levelKey = levels.join();
+    box.hidden = !cam || (cam.mode !== 'align' && cam.mode !== 'check');
+    if (box.dataset.k !== levelKey) {
+      box.dataset.k = levelKey;
+      box.innerHTML =
+        levels.map((level) => `<button data-z="${level}">${Math.round(level * 10) / 10}×</button>`).join('') +
+        '<span></span>';
+    }
+    box
+      .querySelectorAll('button')
+      .forEach((b) => b.setAttribute('aria-pressed', Math.abs(b.dataset.z - z) < 0.04));
+    box.querySelector('span').textContent = z.toFixed(1) + '×';
+  }
+
+  /* What to show for the current camera mode: title, text, tone ('', 'ok' or 'warn') and buttons as
+     [action, label, is primary]. The actions are messages to the camera phone, except 'close'. */
+  function describe() {
+    const mode = cam && cam.mode;
+    const inGame = state && state.on && !state.result;
+    const title = 'Camera';
+    if (!cam || opts.peers() < 1) {
+      return {
+        title,
+        text: 'No connection to the camera phone. Is the app open there?',
+        tone: '',
+        buttons: [],
+      };
+    }
+    switch (mode) {
+      case 'err':
+        return { title, text: cam.err, tone: 'warn', buttons: [] };
+      case 'start':
+        return { title, text: 'The camera is starting…', tone: '', buttons: [] };
+      case 'busy':
+        return { title, text: 'Working on it…', tone: '', buttons: [] };
+      case 'align':
+        return describeAlign(inGame);
+      case 'check':
+        return describeCheck(inGame);
+      case 'empty':
+        return {
+          title: 'Capture the empty board',
+          text:
+            cam.err ||
+            "Take all pieces off the board. Don't move the phone or the board, and keep your hands out of the picture.",
+          tone: cam.err ? 'warn' : '',
+          buttons: [
+            ['shoot', 'Capture', 1],
+            ['accept', 'Skip'],
+          ],
+        };
+      case 'refill':
+        return {
+          title: 'Put the pieces back',
+          text: inGame
+            ? 'Put the pieces back where they were in the game, then you can go on.'
+            : 'Set up the starting position again. The blue outlines show you where.',
+          tone: '',
+          buttons: [['accept', inGame ? 'Keep playing' : 'Go to clock', 1]],
+        };
+      case 'run':
+        return {
+          title: 'Live view',
+          text: 'The blue outlines should sit on the pieces.',
+          tone: '',
+          buttons: [
+            ['close', 'Back to clock', 1],
+            ['edit', 'Realign'],
+          ],
+        };
+      default:
+        return { title, text: '', tone: '', buttons: [] };
+    }
+  }
+
+  /* The camera phone looks for the board, or the corners are set by hand */
+  function describeAlign(inGame) {
+    const searching = cam.auto === 'search';
+    const buttons = [];
+    if (cam.corners) {
+      buttons.push(['apply', 'Apply', 1]);
+    }
+    if (!searching) {
+      buttons.push(['find', 'Find the board']);
+    } else if (!cam.corners) {
+      buttons.push(['hand', 'Set corners by hand']);
+    }
+    return {
+      title: 'Align the camera',
+      text:
+        cam.err ||
+        (searching && !cam.corners
+          ? 'Looking for the board… It must be fully in the picture, ' +
+            (inGame ? 'with the pieces as in the game.' : 'with the pieces in the starting position.')
+          : 'Drag the yellow dots to the corners of the 64 squares, not to the wooden border. Zoom with two fingers or the mouse wheel.'),
+      tone: cam.err ? 'warn' : '',
+      buttons,
+    };
+  }
+
+  /* The board was found: is the position right, and is the viewing angle (degrees above the board) good? */
+  function describeCheck(inGame) {
+    const { info } = cam;
+    const angle = Math.round(info.elev);
+    const buttons = [
+      ['accept', inGame ? 'Keep playing' : 'Go to clock', 1],
+      ['edit', 'Edit corners'],
+    ];
+    if (info.ok && !inGame) {
+      buttons.push(['empty', 'More precise: capture the empty board']);
+    }
+    const title = 'Do the blue outlines fit?';
+    if (!info.ok) {
+      return {
+        title,
+        text: inGame
+          ? "This doesn't match the position in the game. Check the pieces or the corners."
+          : "This doesn't look like the starting position.",
+        tone: 'warn',
+        buttons,
+      };
+    }
+    const verdict =
+      angle < 35
+        ? ': too flat. Put the camera phone higher.'
+        : angle < 45
+          ? ': borderline. Steeper would be safer.'
+          : ': good.';
+    const contrastHint =
+      info.contrast < 8 && !inGame
+        ? ' Dark pieces and dark squares look almost the same. A picture of the empty board makes this more reliable.'
+        : '';
+    return {
+      title,
+      text: 'Viewing angle ' + angle + '°' + verdict + contrastHint,
+      tone: angle >= 45 ? 'ok' : 'warn',
+      buttons,
+    };
+  }
+
+  let shownButtons = ''; // buttons on screen; they are only rebuilt on a change, or taps would get lost
+  function ui() {
+    if (el.hidden) {
+      return;
+    }
+    const { title, text, tone, buttons } = describe();
+    query('header b').textContent = title;
+    query('.rm-txt').textContent = text;
+    query('.rm-txt').className = 'rm-txt ' + tone;
+    const buttonKey = JSON.stringify(buttons);
+    if (buttonKey !== shownButtons) {
+      shownButtons = buttonKey;
+      query('.rm-btns').innerHTML = buttons
+        .map(
+          ([action, label, primary]) =>
+            `<button data-a="${action}" class="${primary ? 'pri' : ''}">${label}</button>`,
+        )
+        .join('');
+    }
+    const adjustable = cam && (cam.mode === 'align' || cam.mode === 'check');
+    updateSlider('ev', adjustable, cam && cam.ev);
+    updateSlider('fd', adjustable, cam && cam.fd);
+    query('[data-a=lens]').hidden = !adjustable || !(cam.lenses > 1);
+    updateZoomButtons();
+    draw();
+  }
+
+  /* range: {min, max, step, val}, or null if the camera has no such setting */
+  function updateSlider(name, adjustable, range) {
+    const label = query(`[data-k=${name}]`);
+    const input = label.querySelector('input');
+    label.hidden = !adjustable || !range;
+    // Leave the slider alone while it is being moved
+    if (range && document.activeElement !== input) {
+      input.min = range.min;
+      input.max = range.max;
+      input.step = range.step || 'any';
+      input.value = range.val;
+    }
+  }
+
+  let sliderTimer = 0;
+  el.addEventListener('input', (e) => {
+    const label = e.target.closest('[data-k]');
+    if (!label) {
+      return;
+    }
+    const v = +e.target.value;
+    clearTimeout(sliderTimer);
+    sliderTimer = setTimeout(() => opts.send({ t: 'set', k: label.dataset.k, v }), 80);
+  });
+  el.addEventListener('change', (e) => e.target.blur()); // released: updateSlider may set it again
+
+  /* Zooms to a fixed level, centered on the board if its corners are known */
+  function zoomTo(z) {
+    const view = currentView();
+    let center = [view.cx, view.cy];
+    if (cam.corners) {
+      center = [0, 1].map((axis) => cam.corners.reduce((sum, p) => sum + p[axis], 0) / 4);
+    }
+    localView = clampView({ z, cx: center[0], cy: center[1] });
+    sendView(true);
+    draw();
+    updateZoomButtons();
+  }
+
+  el.addEventListener('click', (e) => {
+    const button = e.target.closest('button');
+    if (!button) {
+      return;
+    }
+    if (button.dataset.z) {
+      zoomTo(+button.dataset.z);
+      return;
+    }
+    const action = button.dataset.a;
+    if (action === 'close') {
+      // Closing while realigning keeps the earlier alignment
+      if (cam && cam.back) {
+        opts.send({ t: 'cancel' });
+      }
+      close();
+      return;
+    }
+    if (action === 'accept') {
+      opts.send({ t: 'accept' });
+      close();
+      return;
+    }
+    if (action === 'af') {
+      opts.send({ t: 'set', k: 'af' });
+    } else if (action) {
+      opts.send({ t: action });
+    }
+  });
+
+  function close() {
+    el.hidden = true;
+    loopId++;
+    if (opts.onclose) {
+      opts.onclose();
+    }
+  }
+
+  return {
+    open() {
+      if (!el.hidden) {
+        return;
+      }
+      el.hidden = false;
+      localView = null;
+      shownButtons = '';
+      resize();
+      ui();
+      runFrameLoop(++loopId);
+    },
+    close,
+    /* Takes over a new state message */
+    update(newState) {
+      state = newState;
+      cam = newState && newState.cam;
+      if (dragIndex == null) {
+        corners = cam && cam.corners ? cam.corners.map((p) => p.slice()) : null;
+      }
+      ui();
+    },
+    refresh: ui,
+    get opened() {
+      return !el.hidden;
+    },
+  };
 }

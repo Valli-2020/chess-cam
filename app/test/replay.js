@@ -1,15 +1,93 @@
-/* Spielt ein Log mit den echten Bildern nach: node replay.js <ordner> [wahre Züge] */
-const V=require((process.env.VD||__dirname+'/../www')+'/find.js'),fs=require('fs'),{execSync}=require('child_process');
-const dir=process.argv[2],log=fs.readFileSync(dir+'/log.jsonl','utf8').trim().split('\n').map(JSON.parse),st=log.filter(l=>l.e==='setup').pop(),k=log.filter(l=>l.e==='kamera').pop();
-const w=st.w,h=st.h,q=k.view,o={z:q.z,px:(.5-(q.cx-.5/q.z))*q.z*w,py:(.5-(q.cy-.5/q.z))*q.z*h,wide:st.lens>0};
-const rd=n=>{const r=execSync(`python3 -c "
-from PIL import Image;import sys
-sys.stdout.buffer.write(Image.open('${dir}/${n}').convert('RGB').tobytes())"`,{maxBuffer:1e8});return Uint8ClampedArray.from(r)};
-const v=new V(w,h,o),c=k.corners.map(p=>[((p[0]-q.cx)*q.z+.5)*w,((p[1]-q.cy)*q.z+.5)*h]);
-const truth=process.argv[3]?process.argv[3].split(' '):null,a=rd('000.jpg');
-v.calibrate(a,c);console.log('Kalibrierung',JSON.stringify(v.info));v.begin(a,undefined,fs.existsSync(dir+'/leer.jpg')?rd('leer.jpg'):undefined);console.log('Ablage',v.steps[0].beam[0].off.join(''));
-const N=log.filter(l=>l.e==='zug').reduce((m,l)=>Math.max(m,l.ply),0);let ok=0;
-for(let i=1;i<=N;i++){const im=rd(String(i).padStart(3,'0')+'.jpg'),t=Date.now(),r=v.push(im),ms=Date.now()-t,x=r.moves[i-1],T=truth&&truth[i-1];if(!truth||x.san===T)ok++;else v.setMove(i,T);
- console.log(i,x.san,T&&x.san!==T?'FALSCH statt '+T:'',x.sure?'sicher':'UNSICHER','m',x.margin.toFixed(2),'own',x.own.toFixed(2),'odd',r.odd&&r.odd.kind,'ms',ms,JSON.stringify(r.dbg.img),r.dbg.top.filter((a,j,b)=>b.findIndex(z=>z[0]===a[0])===j).slice(0,4).map(z=>z.join(':')).join(' '))}
-console.log('richtig',ok+'/'+N);
-module.exports={v};
+/* Evaluates the images of a recorded game again.
+
+     node replay.js <folder> ["true moves"]
+
+   The folder is an unpacked log: log.jsonl plus the images 000.jpg (start position), 001.jpg, ... and
+   optionally empty.jpg. The moves are in SAN, separated by spaces. If they are given, wrong results are
+   corrected before the next move, and the exit code is 1. VD: folder with another version of vision.js and find.js. */
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const Vision = require(path.resolve(process.env.VD || path.join(__dirname, '../www'), 'find.js'));
+
+const [, , folder, moveList] = process.argv;
+if (!folder) {
+  console.log('Usage: node replay.js <folder> ["true moves"]');
+  process.exit(1);
+}
+const truth = moveList ? moveList.trim().split(/\s+/) : null;
+
+const DECODE = `
+import sys
+from PIL import Image
+sys.stdout.buffer.write(Image.open(sys.argv[1]).convert("RGB").tobytes())
+`;
+const readImage = (name) =>
+  Uint8ClampedArray.from(
+    execFileSync('python3', ['-c', DECODE, path.join(folder, name)], { maxBuffer: 1e8 }),
+  );
+
+// Size, zoom and corners as they were at the end of the alignment. Corners and the center of the view are
+// fractions of the full camera image.
+const log = fs.readFileSync(path.join(folder, 'log.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+const setup = log.filter((l) => l.e === 'setup').pop();
+const camera = log.filter((l) => l.e === 'camera').pop();
+const { w, h } = setup;
+const { z, cx, cy } = camera.view;
+const vision = new Vision(w, h, {
+  z,
+  px: (0.5 - (cx - 0.5 / z)) * z * w,
+  py: (0.5 - (cy - 0.5 / z)) * z * h,
+  wide: setup.lens > 0,
+});
+const corners = camera.corners.map((p) => [((p[0] - cx) * z + 0.5) * w, ((p[1] - cy) * z + 0.5) * h]);
+
+const first = readImage('000.jpg');
+vision.calibrate(first, corners);
+console.log('Calibration', JSON.stringify(vision.info));
+vision.begin(
+  first,
+  undefined,
+  fs.existsSync(path.join(folder, 'empty.jpg')) ? readImage('empty.jpg') : undefined,
+);
+console.log('Placement', vision.steps[0].beam[0].placements.join(''));
+
+const count = log.filter((l) => l.e === 'move').reduce((max, l) => Math.max(max, l.ply), 0);
+let correct = 0;
+for (let ply = 1; ply <= count; ply++) {
+  const img = readImage(String(ply).padStart(3, '0') + '.jpg');
+  const started = Date.now();
+  const result = vision.push(img);
+  const ms = Date.now() - started;
+  const move = result.moves[ply - 1];
+  const expected = truth && truth[ply - 1];
+  if (!truth || move.san === expected) {
+    correct++;
+  } else {
+    vision.setMove(ply, expected);
+  }
+  // The four best different moves as san:score:own
+  const alternatives = result.dbg.top
+    .filter((a, i, all) => all.findIndex((b) => b[0] === a[0]) === i)
+    .slice(0, 4)
+    .map((a) => a.join(':'))
+    .join(' ');
+  console.log(
+    ply,
+    move.san,
+    expected && move.san !== expected ? 'WRONG, should be ' + expected : '',
+    move.sure ? 'sure' : 'UNSURE',
+    'm',
+    move.margin.toFixed(2),
+    'own',
+    move.own.toFixed(2),
+    'odd',
+    result.odd && result.odd.kind,
+    'ms',
+    ms,
+    JSON.stringify(result.dbg.img),
+    alternatives,
+  );
+}
+console.log('correct', correct + '/' + count);
+process.exitCode = correct === count ? 0 : 1;

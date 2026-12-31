@@ -1,32 +1,216 @@
-/* Bot-Zug auf dem iPhone: Brett mit Pfeil und Schritt-für-Schritt-Anweisung */
-const ACC={p:'Bauern',n:'Springer',b:'Läufer',r:'Turm',q:'Dame',k:'König'};
-const acc=(p,w)=>(p==='q'?'die ':'den ')+(w?(p==='q'?'weiße ':'weißen '):(p==='q'?'schwarze ':'schwarzen '))+ACC[p];
-function steps(m){
-  const s=[],w=m.white;
-  if(m.captured){const q=m.flags.includes('e')?m.to[0]+m.from[1]:m.to;s.push('Nimm '+acc(m.captured,!w)+' von '+q+' vom Brett.'+(m.flags.includes('e')?' (en passant)':''))}
-  s.push('Zieh '+acc(m.piece,w)+' von '+m.from+' nach '+m.to+'.');
-  const r=m.from[1];if(m.flags.includes('k'))s.push('Rochade: Stell den Turm von h'+r+' nach f'+r+'.');if(m.flags.includes('q'))s.push('Rochade: Stell den Turm von a'+r+' nach d'+r+'.');
-  if(m.promotion)s.push('Tausche den Bauern auf '+m.to+' gegen '+(m.promotion==='q'?'eine Dame':'einen '+ACC[m.promotion])+'.');
-  return s;
-}
-function BotPanel(opts){
-  const el=document.createElement('div');el.className='rv bp';el.hidden=true;
-  el.innerHTML='<div class="rv-main" style="padding-top:6px"><div class="hd"><h3></h3><button class="x" aria-label="Zur Uhr">✕</button></div><div class="wrap"><div class="rv-board"></div><svg class="arr" viewBox="0 0 8 8"></svg></div><ol></ol><div class="go"></div></div>';
-  document.body.append(el);const q=s=>el.querySelector(s);let key='',closed='';
-  q('.x').onclick=()=>{closed=key;key='';el.hidden=true;opts.onclose()};
-  function board(fen,flip,arrows){
-    const b=[];for(const c of fen.split(' ')[0]){if(c==='/')continue;if(c>='1'&&c<='8')for(let i=0;i<+c;i++)b.push('');else b.push(c)}
-    const hl=new Set(arrows.flat()),nm=k=>'abcdefgh'[k%8]+(8-(k>>3)),ord=[...b.keys()];if(flip)ord.reverse();
-    q('.rv-board').innerHTML=ord.map((k,i)=>`<div class="${((k>>3)+k)%2?'d':'l'}"${hl.has(nm(k))?' style="box-shadow:inset 0 0 0 99px #ffd23f77"':''}>${b[k]?pieceSvg(b[k]):''}${i%8===0?`<u>${8-(k>>3)}</u>`:''}${i>55?`<s>${'abcdefgh'[k%8]}</s>`:''}</div>`).join('');
-    const xy=s=>{const x=s.charCodeAt(0)-97,y=8-s[1];return flip?[7.5-x,7.5-y]:[x+.5,y+.5]};
-    q('.arr').innerHTML=arrows.map(([a,b],i)=>{const s=arrows.length>1?(i?.2:-.2):0,[x,y0]=xy(a),[u,v0]=xy(b),y=y0+s,v=v0+s,l=Math.hypot(u-x,v-y),dx=(u-x)/l,dy=(v-y)/l,e=[u-dx*.42,v-dy*.42],n=.24;
-      return`<path d="M${x+dx*.2} ${y+dy*.2}L${e[0]} ${e[1]}" stroke="#d8261c" stroke-width=".15" opacity=".9"/><path d="M${u-dx*.05} ${v-dy*.05}L${e[0]-dy*n} ${e[1]+dx*n}L${e[0]+dy*n} ${e[1]-dx*n}z" fill="#d8261c" opacity=".9"/>`}).join('');
+/*
+ * Card on the second device for games against the bot. It shows the bot's move as a board with arrows
+ * and as step by step instructions, because a person has to carry it out on the real board. It also
+ * asks for confirmation when the camera is not sure about the person's own move.
+ */
+
+/*
+ * Instructions for carrying out a move by hand, one sentence per step.
+ * move is a verbose move of chess.js: { from, to, piece, captured, promotion, flags } plus
+ * white (played by White?). Flags: e = en passant, k = castling kingside, q = castling queenside.
+ */
+function moveSteps(move) {
+  const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+  const pieceName = (piece, white) => `the ${white ? 'white' : 'black'} ${names[piece]}`;
+  const steps = [];
+  if (move.captured) {
+    // En passant: the captured pawn stands next to the start square, not on the target square
+    const enPassant = move.flags.includes('e');
+    const square = enPassant ? move.to[0] + move.from[1] : move.to;
+    const captured = pieceName(move.captured, !move.white);
+    steps.push(`Take ${captured} on ${square} off the board${enPassant ? ' (en passant)' : ''}.`);
   }
-  function buttons(B){q('.go').textContent='';for(const [t,f,p] of B){const b=document.createElement('button');b.textContent=t;if(p)b.className='pri';b.onclick=f;q('.go').append(b)}}
-  function list(L,num){q('ol').textContent='';L.forEach((t,i)=>{const l=document.createElement('li'),n=document.createElement('b'),s=document.createElement('span');n.textContent=num&&L.length>1?i+1+'.':'';if(!n.textContent)l.style.gridTemplateColumns='1fr',n.style.display='none';s.textContent=t;l.append(n,s);q('ol').append(l)})}
-  return{
-    move(m,elo,flip,done,wrong,force){const k='m'+m.ply+m.fen+m.san;if(k===closed&&!force)return;closed='';el.hidden=false;if(k===key)return;key=k;const r=m.from[1],A=[[m.from,m.to]];if(m.flags.includes('k'))A.push(['h'+r,'f'+r]);if(m.flags.includes('q'))A.push(['a'+r,'d'+r]);
-      q('h3').textContent='Bot ('+elo+') zieht '+DE(m.san);board(m.fen,flip,A);list(steps(m),true);buttons([['Erledigt',done,1],['Die Stellung stimmt nicht',wrong]])},
-    ask(fen,m,flip,yes,no,force){const k='a'+fen+m.san;if(k===closed&&!force)return;closed='';el.hidden=false;if(k===key)return;key=k;q('h3').textContent='Habe ich das richtig gesehen?';board(fen,flip,[[m.from,m.to]]);list(['Dein Zug: '+DE(m.san)+' ('+m.from+' nach '+m.to+')']);buttons([['Stimmt',yes,1],['Nein, korrigieren',no]])},
-    hide(){el.hidden=true;key=''},reset(){el.hidden=true;key=closed=''},get opened(){return!el.hidden}};
+  steps.push(`Move ${pieceName(move.piece, move.white)} from ${move.from} to ${move.to}.`);
+  const rank = move.from[1];
+  if (move.flags.includes('k')) {
+    steps.push(`Castling: put the rook from h${rank} on f${rank}.`);
+  }
+  if (move.flags.includes('q')) {
+    steps.push(`Castling: put the rook from a${rank} on d${rank}.`);
+  }
+  if (move.promotion) {
+    steps.push(`Swap the pawn on ${move.to} for a ${names[move.promotion]}.`);
+  }
+  return steps;
+}
+
+/*
+ * The card itself, a hidden full screen element until move() or ask() is called.
+ * opts.onclose() is called when the person closes it to get back to the clock.
+ *
+ * move() and ask() are called again on every state update. A card that is already open is left
+ * alone, and one that was closed by hand stays closed until there is a new one or force is set.
+ */
+function BotPanel(opts) {
+  const el = document.createElement('div');
+  el.className = 'rv bp';
+  el.hidden = true;
+  el.innerHTML = `
+    <div class="rv-main" style="padding-top:6px">
+      <div class="hd">
+        <h3></h3>
+        <button class="x" aria-label="Back to the clock">✕</button>
+      </div>
+      <div class="wrap">
+        <div class="rv-board"></div>
+        <svg class="arr" viewBox="0 0 8 8"></svg>
+      </div>
+      <ol></ol>
+      <div class="go"></div>
+    </div>`;
+  document.body.append(el);
+  const find = (selector) => el.querySelector(selector);
+
+  let shownKey = ''; // identifies the card that is open
+  let closedKey = ''; // identifies the card that was closed by hand
+  find('.x').onclick = () => {
+    closedKey = shownKey;
+    shownKey = '';
+    el.hidden = true;
+    opts.onclose();
+  };
+
+  /*
+   * Opens the card with this key. Returns false if there is nothing to draw, because it is already
+   * open or was closed by hand.
+   */
+  function show(key, force) {
+    if (key === closedKey && !force) {
+      return false;
+    }
+    closedKey = '';
+    el.hidden = false;
+    if (key === shownKey) {
+      return false;
+    }
+    shownKey = key;
+    return true;
+  }
+
+  /* SVG arrow from one square center to another. Units are squares, the board is 8 x 8. */
+  function arrowSvg([x1, y1], [x2, y2]) {
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const dx = (x2 - x1) / length;
+    const dy = (y2 - y1) / length;
+    // The shaft ends where the head begins
+    const headX = x2 - dx * 0.42;
+    const headY = y2 - dy * 0.42;
+    const headWidth = 0.24; // half the width of the head
+    const start = `${x1 + dx * 0.2} ${y1 + dy * 0.2}`;
+    const tip = `${x2 - dx * 0.05} ${y2 - dy * 0.05}`;
+    const left = `${headX - dy * headWidth} ${headY + dx * headWidth}`;
+    const right = `${headX + dy * headWidth} ${headY - dx * headWidth}`;
+    return `
+      <path d="M${start}L${headX} ${headY}" stroke="#d8261c" stroke-width=".15" opacity=".9"/>
+      <path d="M${tip}L${left}L${right}z" fill="#d8261c" opacity=".9"/>`;
+  }
+
+  /*
+   * Draws the position with arrows, a list of [from, to] square names.
+   * With flip, Black's side is at the bottom.
+   */
+  function drawBoard(fen, flip, arrows) {
+    find('.rv-board').innerHTML = boardHtml(fen, arrows.flat(), '#ffd23f77', flip);
+    const center = (square) => {
+      const x = square.charCodeAt(0) - 97;
+      const y = 8 - square[1];
+      return flip ? [7.5 - x, 7.5 - y] : [x + 0.5, y + 0.5];
+    };
+    find('.arr').innerHTML = arrows
+      .map(([from, to], i) => {
+        // The arrows of king and rook overlap when castling, so they are moved apart
+        const shift = arrows.length > 1 ? (i ? 0.2 : -0.2) : 0;
+        const [x1, y1] = center(from);
+        const [x2, y2] = center(to);
+        return arrowSvg([x1, y1 + shift], [x2, y2 + shift]);
+      })
+      .join('');
+  }
+
+  /* buttons is a list of [label, onclick, primary] */
+  function drawButtons(buttons) {
+    find('.go').textContent = '';
+    for (const [label, onclick, primary] of buttons) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      if (primary) {
+        button.className = 'pri';
+      }
+      button.onclick = onclick;
+      find('.go').append(button);
+    }
+  }
+
+  /* Numbers the lines only if there is more than one */
+  function drawSteps(lines) {
+    find('ol').textContent = '';
+    lines.forEach((line, i) => {
+      const item = document.createElement('li');
+      const number = document.createElement('b');
+      const text = document.createElement('span');
+      if (lines.length > 1) {
+        number.textContent = i + 1 + '.';
+      } else {
+        item.style.gridTemplateColumns = '1fr';
+        number.style.display = 'none';
+      }
+      text.textContent = line;
+      item.append(number, text);
+      find('ol').append(item);
+    });
+  }
+
+  return {
+    /*
+     * Shows a bot move: move has the fields of moveSteps() plus san, ply and fen (the position before
+     * the move). onDone and onWrong are the click handlers of the two buttons.
+     */
+    move(move, elo, flip, onDone, onWrong, force) {
+      if (!show('m' + move.ply + move.fen + move.san, force)) {
+        return;
+      }
+      const rank = move.from[1];
+      const arrows = [[move.from, move.to]];
+      if (move.flags.includes('k')) {
+        arrows.push(['h' + rank, 'f' + rank]);
+      }
+      if (move.flags.includes('q')) {
+        arrows.push(['a' + rank, 'd' + rank]);
+      }
+      find('h3').textContent = `Bot (${elo}) plays ${move.san}`;
+      drawBoard(move.fen, flip, arrows);
+      drawSteps(moveSteps(move));
+      drawButtons([
+        ['Done', onDone, true],
+        ['The position is wrong', onWrong],
+      ]);
+    },
+    /*
+     * Asks whether the person's own move was recognized correctly. fen is the position before it,
+     * move is { san, from, to }.
+     */
+    ask(fen, move, flip, onYes, onNo, force) {
+      if (!show('a' + fen + move.san, force)) {
+        return;
+      }
+      find('h3').textContent = 'Did I see that right?';
+      drawBoard(fen, flip, [[move.from, move.to]]);
+      drawSteps([`Your move: ${move.san} (${move.from} to ${move.to})`]);
+      drawButtons([
+        ["Yes, that's right", onYes, true],
+        ['No, fix it', onNo],
+      ]);
+    },
+    hide() {
+      el.hidden = true;
+      shownKey = '';
+    },
+    reset() {
+      el.hidden = true;
+      shownKey = closedKey = '';
+    },
+    get opened() {
+      return !el.hidden;
+    },
+  };
 }

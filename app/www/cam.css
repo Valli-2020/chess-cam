@@ -1,0 +1,169 @@
+/* Styles of the camera page (cam.html). The game view on top of it is styled by review.css. */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+html,
+body {
+  height: 100%;
+  background: #0f0f10;
+  color: #f2f2f0;
+  font:
+    17px/1.45 system-ui,
+    sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+body {
+  overflow-y: auto; /* on small screens the QR code and the update notice do not fit together */
+  display: flex;
+  flex-direction: column;
+  padding: max(14px, env(safe-area-inset-top)) 16px max(14px, env(safe-area-inset-bottom));
+  gap: 14px;
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: #222225;
+  border-radius: 12px;
+  min-height: 48px;
+  padding: 10px 16px;
+}
+button.pri {
+  background: #f2f2f0;
+  color: #111;
+  font-weight: 600;
+}
+[hidden] {
+  display: none !important;
+}
+h1 {
+  font-size: 26px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+#tx {
+  color: #b9b9be;
+}
+#tx.warn {
+  color: #e8c14a;
+}
+
+/* Pairing: QR code and the address with the number code */
+#qr {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+#qr .code {
+  background: #fff;
+  border-radius: 16px;
+  padding: 16px;
+  width: min(270px, 64vw);
+  line-height: 0;
+}
+#qr .code svg {
+  width: 100%;
+  height: auto;
+}
+#alt {
+  text-align: center;
+  color: #b9b9be;
+  font-size: 16px;
+}
+#alt b {
+  color: #f2f2f0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Camera preview, takes the space that is left */
+#pre {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #000;
+  border-radius: 14px;
+  overflow: hidden;
+}
+#pre video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Update notice */
+#update {
+  display: grid;
+  gap: 10px;
+  background: #1a1a1c;
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+#update h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+#update p {
+  color: #b9b9be;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+#update .notes {
+  max-height: 6em;
+  overflow-y: auto;
+  white-space: pre-line;
+}
+#update .bar {
+  height: 4px;
+  border-radius: 2px;
+  background: #3a3a3f;
+  overflow: hidden;
+}
+#update .bar i {
+  display: block;
+  height: 100%;
+  background: #f2f2f0;
+}
+#update .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#update .acts button {
+  flex: auto;
+  padding: 10px 12px;
+  font-size: 16px;
+  white-space: nowrap;
+}
+#btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#btns button {
+  flex: 1;
+}
+
+/* Black cover during a game with a small green dot as a sign of life */
+#dark {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000;
+}
+#dark i {
+  position: absolute;
+  left: 50%;
+  bottom: 26px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #1d3a1e;
+}

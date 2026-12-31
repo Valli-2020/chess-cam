@@ -1,35 +1,454 @@
-.rv[hidden]{display:none}
-.rv{position:fixed;inset:0;z-index:20;background:#0f0f10;color:#f2f2f0;font:15px/1.45 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);user-select:none;-webkit-user-select:none}
-.rv button{font:inherit;color:inherit;border:0;cursor:pointer;background:#222225;border-radius:10px;min-height:44px;padding:8px 12px}
-.rv [hidden]{display:none!important}
-.rv header{display:flex;align-items:center;gap:12px;padding:6px 8px 6px 16px}
-.rv header b{font-weight:600}.rv-res{flex:1;color:#a5a5aa}
-.rv header button{background:none;width:44px}
-.rv-main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px 24px;width:100%;max-width:520px;margin:0 auto}
-.rv-boardrow{display:flex;gap:6px}
-.rv-bar{width:10px;border-radius:5px;background:#3a3a3f;position:relative;overflow:hidden}
-.rv-bar i{position:absolute;left:0;right:0;bottom:0;height:50%;background:#f2f2f0;transition:height .3s}
-.rv-board{flex:1;aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden}
-.rv-board div{position:relative;min-width:0;min-height:0}.rv-board .l{background:#cdb27c}.rv-board .d{background:#7d4b35}
-.rv-board svg{position:absolute;inset:4%;width:92%;height:92%}
-.rv-board u,.rv-board s{position:absolute;font-size:10px;text-decoration:none;color:#fff;text-shadow:0 0 2px #000;left:2px;top:0}.rv-board s{left:auto;right:3px;top:auto;bottom:0}
-.rv-mat{display:grid;gap:2px;margin:10px 0;color:#a5a5aa}.rv-mat span{display:flex;align-items:center;min-height:24px;flex-wrap:wrap}
-.rv-mat em{font-style:normal;width:66px}.rv-mat svg{width:22px;height:22px;margin-right:2px;background:#cdb27c;border-radius:5px}.rv-mat b{margin-left:12px;color:#f2f2f0}.rv-mat small{margin-left:auto;font-size:13px}
-.rv-info{min-height:48px;font-size:16px}.rv-info b{font-size:18px;font-weight:600}.rv-info small{font-size:14px;color:#a5a5aa}.rv .q{color:#e8c14a}
-.rv-graph{width:100%;height:64px;border-radius:8px;margin:8px 0;display:block}
-.rv-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
-.rv-list{display:grid;grid-template-columns:34px 1fr 1fr;gap:4px;align-items:center;margin:12px 0;max-height:232px;overflow-y:auto;overscroll-behavior:contain}
-.rv-list .n{color:#a5a5aa;text-align:right;padding-right:4px}.rv-list button{text-align:left;background:none}.rv-list .on{background:#2f2f34}
-.rv-list i{font-style:normal;margin-left:8px;font-weight:600}.rv-list sup{font-size:11px}
-.rv-fix{background:#19191b;border-radius:14px;padding:12px;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px}.rv-fix p{width:100%}.rv-fix .alt{background:#f2f2f0;color:#111}
-.rv-acts,.rv-end{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.rv-acts button,.rv-end button{flex:1}.rv-end p{width:100%;color:#a5a5aa}
-.rv-games{display:grid;gap:8px;align-content:start}.rv-games button{text-align:left}
-.rv a.b{display:flex;align-items:center;justify-content:center;flex:1;min-height:44px;background:#222225;border-radius:10px;padding:8px 12px;color:inherit;text-decoration:none;text-align:center}
-.rv-perf p{font-size:15px;color:#c9c9ce;margin-bottom:4px}.rv-perf b{color:#f2f2f0;font-weight:600}
-.rv-elo{background:#19191b;border-radius:14px;padding:6px 14px;margin-bottom:6px}.rv-elo p{display:flex;align-items:baseline;gap:10px;min-height:40px;padding-top:8px}.rv-elo span{flex:1;overflow:hidden;text-overflow:ellipsis}.rv-elo small{color:#a5a5aa}.rv-elo b{font-weight:600;font-variant-numeric:tabular-nums}
-.bp{z-index:12}.bp .rv-main{display:flex;flex-direction:column;gap:14px;max-width:560px}.bp .wrap{position:relative;width:min(100%,56vh);margin:0 auto}.bp .rv-board{width:100%}.bp svg.arr{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.bp h3{font-size:24px;font-weight:600;line-height:1.2}.bp ol{list-style:none;display:grid;gap:8px;font-size:19px;line-height:1.35}.bp li{display:grid;grid-template-columns:30px 1fr;align-items:baseline}.bp li b{font-weight:600;color:#ffd23f}
-.bp .go{display:flex;flex-direction:column;gap:8px;margin-top:auto}.bp .go button{min-height:54px;font-size:17px}.bp .go .pri{background:#f2f2f0;color:#111;font-weight:600}
-.bp .hd{display:flex;align-items:center;gap:8px}.bp .hd h3{flex:1}.bp .x{background:none;width:44px;margin-right:-8px}
-.rv.gl{z-index:19}.rv-exp{display:grid;gap:6px}.rv-exp button{text-align:center;width:100%}.rv-exp p,.rv-nt{color:#a5a5aa;font-size:14px}.rv-nt:empty{display:none}.rv-nt{margin-top:8px}
-@media(min-width:640px) and (min-aspect-ratio:11/10){.rv:not(.bp):not(.gl) .rv-main{--b:min(100vh - 76px,56vw);max-width:calc(var(--b) + 470px);display:grid;grid-template-columns:var(--b) minmax(0,1fr);column-gap:24px;grid-auto-rows:min-content}.rv:not(.bp):not(.gl) .rv-main>*{grid-column:2}.rv:not(.bp):not(.gl) .rv-boardrow{grid-column:1;grid-row:1/span 14;align-self:start;position:sticky;top:0}}
+/*
+ * Styles of the game viewer (.rv), the list of past games (.gl) and the bot card (.bp).
+ * All three are full screen layers on top of the page.
+ */
+.rv[hidden] {
+  display: none;
+}
+.rv {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #0f0f10;
+  color: #f2f2f0;
+  font:
+    15px/1.45 system-ui,
+    -apple-system,
+    sans-serif;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rv button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  background: #222225;
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+.rv [hidden] {
+  display: none !important;
+}
+
+/* Title bar */
+.rv header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 6px 16px;
+}
+.rv header b {
+  font-weight: 600;
+}
+.rv-res {
+  flex: 1;
+  color: #a5a5aa;
+}
+.rv header button {
+  background: none;
+  width: 44px;
+}
+
+/* Scrolling content below the title bar */
+.rv-main {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 12px 24px;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+/* Evaluation bar and board */
+.rv-boardrow {
+  display: flex;
+  gap: 6px;
+}
+.rv-bar {
+  width: 10px;
+  border-radius: 5px;
+  background: #3a3a3f;
+  position: relative;
+  overflow: hidden;
+}
+.rv-bar i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 50%;
+  background: #f2f2f0;
+  transition: height 0.3s;
+}
+.rv-board {
+  flex: 1;
+  aspect-ratio: 1;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.rv-board div {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.rv-board .l {
+  background: #cdb27c;
+}
+.rv-board .d {
+  background: #7d4b35;
+}
+.rv-board svg {
+  position: absolute;
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+}
+
+/* Rank numbers and file letters inside the edge squares */
+.rv-board u,
+.rv-board s {
+  position: absolute;
+  font-size: 10px;
+  text-decoration: none;
+  color: #fff;
+  text-shadow: 0 0 2px #000;
+  left: 2px;
+  top: 0;
+}
+.rv-board s {
+  left: auto;
+  right: 3px;
+  top: auto;
+  bottom: 0;
+}
+
+/* Captured pieces, material advantage and accuracy, one line per side */
+.rv-mat {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0;
+  color: #a5a5aa;
+}
+.rv-mat span {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  flex-wrap: wrap;
+}
+.rv-mat em {
+  font-style: normal;
+  width: 66px;
+}
+.rv-mat svg {
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
+  background: #cdb27c;
+  border-radius: 5px;
+}
+.rv-mat b {
+  margin-left: 12px;
+  color: #f2f2f0;
+}
+.rv-mat small {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+/* Text about the current move */
+.rv-info {
+  min-height: 48px;
+  font-size: 16px;
+}
+.rv-info b {
+  font-size: 18px;
+  font-weight: 600;
+}
+.rv-info small {
+  font-size: 14px;
+  color: #a5a5aa;
+}
+
+/* Moves the camera was not sure about */
+.rv .q {
+  color: #e8c14a;
+}
+
+/* Evaluation graph and navigation buttons */
+.rv-graph {
+  width: 100%;
+  height: 64px;
+  border-radius: 8px;
+  margin: 8px 0;
+  display: block;
+}
+.rv-nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+/* Move list: number, White, Black */
+.rv-list {
+  display: grid;
+  grid-template-columns: 34px 1fr 1fr;
+  gap: 4px;
+  align-items: center;
+  margin: 12px 0;
+  max-height: 232px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rv-list .n {
+  color: #a5a5aa;
+  text-align: right;
+  padding-right: 4px;
+}
+.rv-list button {
+  text-align: left;
+  background: none;
+}
+.rv-list .on {
+  background: #2f2f34;
+}
+.rv-list i {
+  font-style: normal;
+  margin-left: 8px;
+  font-weight: 600;
+}
+.rv-list sup {
+  font-size: 11px;
+}
+
+/* Move correction: one button per legal move, the likely ones (.alt) highlighted */
+.rv-fix {
+  background: #19191b;
+  border-radius: 14px;
+  padding: 12px;
+  margin: 8px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rv-fix p {
+  width: 100%;
+}
+.rv-fix .alt {
+  background: #f2f2f0;
+  color: #111;
+}
+
+/* Export, end of game and log */
+.rv-acts,
+.rv-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.rv-acts button,
+.rv-end button {
+  flex: 1;
+}
+.rv-end p {
+  width: 100%;
+  color: #a5a5aa;
+}
+
+/* List of past games */
+.rv-games {
+  grid-auto-rows: max-content;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.rv-games button {
+  text-align: left;
+}
+
+/* Link that looks like the buttons next to it */
+.rv a.b {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 44px;
+  background: #222225;
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: inherit;
+  text-decoration: none;
+  text-align: center;
+}
+
+/* Rating change and performance after the game */
+.rv-perf p {
+  font-size: 15px;
+  color: #c9c9ce;
+  margin-bottom: 4px;
+}
+.rv-perf b {
+  color: #f2f2f0;
+  font-weight: 600;
+}
+
+/* Ratings of all players, above the past games */
+.rv-elo {
+  background: #19191b;
+  border-radius: 14px;
+  padding: 6px 14px;
+  margin-bottom: 6px;
+}
+.rv-elo p {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 40px;
+  padding-top: 8px;
+}
+.rv-elo span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rv-elo small {
+  color: #a5a5aa;
+}
+.rv-elo b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Card for the bot's moves */
+.bp {
+  z-index: 12;
+}
+.bp .rv-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 560px;
+}
+.bp .wrap {
+  position: relative;
+  width: min(100%, 56vh);
+  margin: 0 auto;
+}
+.bp .rv-board {
+  width: 100%;
+}
+
+/* Arrows on top of the board */
+.bp svg.arr {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.bp h3 {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.bp ol {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  font-size: 19px;
+  line-height: 1.35;
+}
+.bp li {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  align-items: baseline;
+}
+.bp li b {
+  font-weight: 600;
+  color: #ffd23f;
+}
+.bp .go {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: auto;
+}
+.bp .go button {
+  min-height: 54px;
+  font-size: 17px;
+}
+.bp .go .pri {
+  background: #f2f2f0;
+  color: #111;
+  font-weight: 600;
+}
+.bp .hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bp .hd h3 {
+  flex: 1;
+}
+.bp .x {
+  background: none;
+  width: 44px;
+  margin-right: -8px;
+}
+
+/* List of past games: below an opened game (.rv), above the bot card */
+.rv.gl {
+  z-index: 19;
+}
+.rv-exp {
+  display: grid;
+  gap: 6px;
+}
+.rv-exp button {
+  text-align: center;
+  width: 100%;
+}
+.rv-exp p,
+.rv-nt {
+  color: #a5a5aa;
+  font-size: 14px;
+}
+.rv-nt:empty {
+  display: none;
+}
+.rv-nt {
+  margin-top: 8px;
+}
+
+/* Wide screens: board on the left, everything else on the right. The bot card and the list of past
+   games keep their single column. */
+@media (min-width: 640px) and (min-aspect-ratio: 11/10) {
+  .rv:not(.bp):not(.gl) .rv-main {
+    --b: min(100vh - 76px, 56vw);
+    max-width: calc(var(--b) + 470px);
+    display: grid;
+    grid-template-columns: var(--b) minmax(0, 1fr);
+    column-gap: 24px;
+    grid-auto-rows: min-content;
+  }
+  .rv:not(.bp):not(.gl) .rv-main > * {
+    grid-column: 2;
+  }
+  .rv:not(.bp):not(.gl) .rv-boardrow {
+    grid-column: 1;
+    grid-row: 1 / span 14;
+    align-self: start;
+    position: sticky;
+    top: 0;
+  }
+}

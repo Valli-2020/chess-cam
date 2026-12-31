@@ -1,1 +1,0 @@
-cd "$(dirname "$0")"; for d in ${1:-2026-12-31-schaefermatt}; do node replay.js ../../daten/logs/$d "$(cat ../../daten/logs/$d/wahr.txt)" 2>&1 | grep -E "^[0-9]+ |richtig|rror" | sed -E 's/\{"how[^}]*\}//;s/odd null//'; done

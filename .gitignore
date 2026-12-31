@@ -11,10 +11,7 @@ app/out/
 *.idsig
 
 # Generated test data
-app/test/three
-app/test/www
-app/test/real/*.png
-app/test/real/*.rgba
-app/test/fr/*.ppm
-app/test/*.png
-!app/test/warp.png
+app/test/work/
+app/test/shots/
+app/test/three/
+__pycache__/

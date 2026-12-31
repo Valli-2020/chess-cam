@@ -1,92 +1,544 @@
-/* Brettsuche: Kreuzungspunkte der Felder finden, daraus das Gitter aufbauen und
-   anhand der Figuren entscheiden, wo das Brett anfängt und aufhört. */
-(function(root){
-const V=root.Vision||require('./vision.js');
-const apply=(H,x,y)=>{const d=H[6]*x+H[7]*y+1;return[(H[0]*x+H[1]*y+H[2])/d,(H[3]*x+H[4]*y+H[5])/d]};
-function fitH(src,dst,S){            // kleinste Quadrate, Bildkoordinaten auf ~1 skaliert
-  const A=Array.from({length:8},()=>new Array(8).fill(0)),b=new Array(8).fill(0);
-  const add=(r,t)=>{for(let i=0;i<8;i++){b[i]+=r[i]*t;for(let j=0;j<8;j++)A[i][j]+=r[i]*r[j]}};
-  src.forEach(([x,y],i)=>{const u=dst[i][0]/S,v=dst[i][1]/S;add([x,y,1,0,0,0,-u*x,-u*y],u);add([0,0,0,x,y,1,-v*x,-v*y],v)});
-  const h=V.solve(A,b);return h&&h.map((v,i)=>i<6?v*S:v);
-}
-function saddles(img,w,h){
-  const g=new Float32Array(w*h),t=new Float32Array(w*h);for(let i=0;i<w*h;i++)t[i]=img[i*3]*.35+img[i*3+1]*.5+img[i*3+2]*.15;
-  const K=[1,4,6,4,1];for(let y=0;y<h;y++)for(let x=2;x<w-2;x++){let s=0;for(let k=-2;k<=2;k++)s+=K[k+2]*t[y*w+x+k];g[y*w+x]=s/16}
-  for(let y=2;y<h-2;y++)for(let x=0;x<w;x++){let s=0;for(let k=-2;k<=2;k++)s+=K[k+2]*g[(y+k)*w+x];t[y*w+x]=s/16}
-  const I=t,D=3,R=new Float32Array(w*h),B=13;
-  for(let y=B;y<h-B;y++)for(let x=B;x<w-B;x++){const p=y*w+x,c=2*I[p],xx=I[p+D]+I[p-D]-c,yy=I[p+D*w]+I[p-D*w]-c,xy=(I[p+D*w+D]+I[p-D*w-D]-I[p+D*w-D]-I[p-D*w+D])/4,s=xy*xy-xx*yy;R[p]=s>0?s:0}
-  const c=[];
-  for(let y=B;y<h-B;y++)next:for(let x=B;x<w-B;x++){const p=y*w+x,v=R[p];if(v<25)continue;
-    for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++)if(R[p+j*w+i]>v||R[p+j*w+i]===v&&(j<0||j===0&&i<0))continue next;c.push([v,x,y])}
-  c.sort((a,b)=>b[0]-a[0]);
-  const at=(x,y)=>{const X=x|0,Y=y|0,a=x-X,b=y-Y,p=Y*w+X;return(I[p]*(1-a)+I[p+1]*a)*(1-b)+(I[p+w]*(1-a)+I[p+w+1]*a)*b};
-  const out=[];
-  for(const [v,x0,y0] of c.slice(0,1500)){
-    const p=y0*w+x0,gx=(I[p+D]-I[p-D])/2/D,gy=(I[p+D*w]-I[p-D*w])/2/D,xx=(I[p+D]+I[p-D]-2*I[p])/D/D,yy=(I[p+D*w]+I[p-D*w]-2*I[p])/D/D,xy=(I[p+D*w+D]+I[p-D*w-D]-I[p+D*w-D]-I[p-D*w+D])/4/D/D,det=xx*yy-xy*xy;
-    let x=x0-(yy*gx-xy*gy)/det,y=y0-(xx*gy-xy*gx)/det;if(!(Math.hypot(x-x0,y-y0)<3)){x=x0;y=y0}
-    let good=null;
-    for(const r of[9,6]){const N=32,s=[];let m=0;for(let k=0;k<N;k++){s[k]=at(x+r*Math.cos(k*2*Math.PI/N),y+r*Math.sin(k*2*Math.PI/N));m+=s[k]/N}
-      let ss=0,sy=0;for(let k=0;k<N;k++){s[k]-=m;ss+=s[k]*s[k]}for(let k=0;k<N;k++)sy+=s[k]*s[(k+N/2)%N];
-      if(Math.sqrt(ss/N)<7||sy/ss<.45)continue;
-      const z=[];for(let k=0;k<N;k++){const a=s[k],b=s[(k+1)%N];if((a<0)!==(b<0))z.push((k+a/(a-b))*2*Math.PI/N)}
-      if(z.length!==4)continue;good={x,y,v,th:[(z[0]+z[2]-Math.PI)/2,(z[1]+z[3]-Math.PI)/2]};break}
-    if(good)out.push(good)}
-  return{pts:out,at};
-}
-const angDiff=(a,b)=>{let d=Math.abs(a-b)%Math.PI;return Math.min(d,Math.PI-d)};
-function grids(img,w,h){
-  const {pts,at}=saddles(img,w,h),C=40,cw=Math.ceil(w/C),buck=new Map();
-  pts.forEach((p,i)=>{p.i=i;const k=(p.y/C|0)*cw+(p.x/C|0);(buck.get(k)||buck.set(k,[]).get(k)).push(p)});
-  const near=(x,y,r,f)=>{let b=null,bd=r;for(let j=(y-r)/C|0;j<=((y+r)/C|0);j++)for(let i=(x-r)/C|0;i<=((x+r)/C|0);i++)for(const p of buck.get(j*cw+i)||[]){
-    const d=Math.hypot(p.x-x,p.y-y);if(d<bd&&(!f||f(p))){b=p;bd=d}}return b};
-  const pol=(p,a,b)=>{const L=Math.min(Math.hypot(...a),Math.hypot(...b)),k=Math.min(.3,8/L);let s=0;for(const[i,j,q]of[[1,1,1],[-1,-1,1],[1,-1,-1],[-1,1,-1]]){
-    const x=p.x+k*(i*a[0]+j*b[0]),y=p.y+k*(i*a[1]+j*b[1]);if(x<0||y<0||x>=w-1||y>=h-1)return 0;s+=q*at(x,y)}return Math.sign(s)};
-  const res=[],used=new Map();
-  for(const s of pts.slice(0,260)){
-    if((used.get(s.i)||0)>1)continue;
-    const step=t=>{let b=null,bd=1e9;const r=Math.max(w,h)/7;for(let j=(s.y-r)/C|0;j<=((s.y+r)/C|0);j++)for(let i=(s.x-r)/C|0;i<=((s.x+r)/C|0);i++)for(const p of buck.get(j*cw+i)||[]){
-      if(p===s)continue;const dx=p.x-s.x,dy=p.y-s.y,d=Math.hypot(dx,dy);if(d<13||d>r||d>=bd||angDiff(Math.atan2(dy,dx),t)>.16)continue;
-      if(Math.min(angDiff(p.th[0],t),angDiff(p.th[1],t))>.3)continue;b=[dx,dy];bd=d}return b};
-    const a=step(s.th[0]),b=step(s.th[1]);if(!a||!b)continue;const q=Math.hypot(...a)/Math.hypot(...b);if(q>3||q<.33)continue;
-    const ps=pol(s,a,b),G=new Map([['0,0',{p:s,a,b}]]),Q=[[0,0]];if(!ps)continue;
-    while(Q.length&&G.size<90){const[i,j]=Q.shift(),c=G.get(i+','+j);
-      for(const[di,dj]of[[1,0],[-1,0],[0,1],[0,-1]]){const I=i+di,J=j+dj,key=I+','+J;if(G.has(key)||Math.abs(I)>8||Math.abs(J)>8)continue;
-        const v=di?c.a.map(x=>x*di):c.b.map(x=>x*dj),L=Math.hypot(...v),n=near(c.p.x+v[0],c.p.y+v[1],.24*L,p=>pol(p,c.a,c.b)===((I+J)%2?-ps:ps));
-        if(!n)continue;const d=[n.x-c.p.x,n.y-c.p.y];G.set(key,{p:n,a:di?d.map(x=>x*di):c.a,b:dj?d.map(x=>x*dj):c.b});Q.push([I,J])}}
-    if(G.size<9)continue;
-    let M=[...G].map(([k,c])=>[k.split(',').map(Number),[c.p.x,c.p.y],c.p]),H=null;
-    for(let it=0;it<3;it++){H=fitH(M.map(m=>m[0]),M.map(m=>m[1]),Math.max(w,h));if(!H)break;const N=[],seen=new Set();
-      for(let J=-8;J<=8;J++)for(let I=-8;I<=8;I++){const c=apply(H,I,J),e=apply(H,I+1,J),f=apply(H,I,J+1),d=1+H[6]*I+H[7]*J;if(d<=0)continue;const L=Math.min(Math.hypot(e[0]-c[0],e[1]-c[1]),Math.hypot(f[0]-c[0],f[1]-c[1]));
-        if(!(L>8&&L<w)||c[0]<0||c[1]<0||c[0]>=w||c[1]>=h)continue;const n=near(c[0],c[1],Math.max(2,L*(it?.09:.14)));if(n&&!seen.has(n)&&pol(n,[e[0]-c[0],e[1]-c[1]],[f[0]-c[0],f[1]-c[1]])===((I+J)%2?-ps:ps)){seen.add(n);N.push([[I,J],[n.x,n.y],n])}}
-      if(N.length<9){H=null;break}M=N}
-    if(!H)continue;
-    let win=null;for(let oj=-8;oj<=2;oj++)for(let oi=-8;oi<=2;oi++){const k=M.filter(m=>m[0][0]>=oi&&m[0][0]<oi+7&&m[0][1]>=oj&&m[0][1]<oj+7);if(!win||k.length>win.length)win=k}
-    H=fitH(win.map(m=>m[0]),win.map(m=>m[1]),Math.max(w,h));if(!H)continue;
-    win.forEach(m=>used.set(m[2].i,(used.get(m[2].i)||0)+1));res.push({n:win.length,H,M:win});if(win.length>=42)break;
+/* Locates the chess board in an image. Adds two methods to Vision:
+     find()    locates the board without any help
+     refine()  snaps roughly known corners to the squares
+
+   Both rely on the 7 x 7 inner points where four squares meet ("crossings"). Around such a point there are
+   two bright and two dark sectors, which hardly occurs anywhere else.
+     1. crossings()    finds these points in the image
+     2. grids()        connects them to a regular grid with perspective, starting from single points
+     3. find()         the pieces decide which 8 x 8 squares of the grid are the board and where a1 is
+
+   Grid coordinates (i, j) count the crossings, neighbors are 1 apart. A homography H (see homography() in
+   vision.js) maps them to image points. Image coordinates and lengths are in pixels. */
+(function (root) {
+  const Vision = root.Vision || require('./vision.js');
+
+  const BOARD_CORNERS = [
+    [0, 0],
+    [8, 0],
+    [8, 8],
+    [0, 8],
+  ];
+
+  /* Image point of the point (x, y) */
+  const project = (H, x, y) => {
+    const d = H[6] * x + H[7] * y + 1;
+    return [(H[0] * x + H[1] * y + H[2]) / d, (H[3] * x + H[4] * y + H[5]) / d];
+  };
+  const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  /* Homography that maps four or more points src to dst with the smallest squared error. scale is the size of
+     the image: the equations are solved with coordinates of about 1, which is numerically stable. */
+  function fitHomography(src, dst, scale) {
+    // Normal equations of the least squares problem
+    const A = Array.from({ length: 8 }, () => new Array(8).fill(0));
+    const b = new Array(8).fill(0);
+    const add = (row, value) => {
+      for (let i = 0; i < 8; i++) {
+        b[i] += row[i] * value;
+        for (let j = 0; j < 8; j++) {
+          A[i][j] += row[i] * row[j];
+        }
+      }
+    };
+    src.forEach(([x, y], i) => {
+      const u = dst[i][0] / scale;
+      const v = dst[i][1] / scale;
+      add([x, y, 1, 0, 0, 0, -u * x, -u * y], u);
+      add([0, 0, 0, x, y, 1, -v * x, -v * y], v);
+    });
+    const h = Vision.solve(A, b);
+    return h && h.map((v, i) => (i < 6 ? v * scale : v));
   }
-  return res.sort((a,b)=>b.n-a.n).slice(0,2);
-}
-/* Liefert {corners,cost,ok,n} oder null */
-V.prototype.find=function(img,fen){
-  const {w,h}=this;let best=null;
-  for(const g of grids(img,w,h)){if(g.n<12)continue;
-    const is=g.M.map(m=>m[0][0]),js=g.M.map(m=>m[0][1]),i0=Math.min(...is),i1=Math.max(...is),j0=Math.min(...js),j1=Math.max(...js);
-    for(let oj=j1-7;oj<=j0-1;oj++)for(let oi=i1-7;oi<=i0-1;oi++){
-      const c=[[0,0],[8,0],[8,8],[0,8]].map(p=>apply(g.H,p[0]+oi,p[1]+oj));if(c.some(p=>!(p[0]>-w*.02&&p[1]>-h*.02&&p[0]<w*1.02&&p[1]<h*1.02)))continue;
-      const r=this.calibrate(img,c,fen,true);if(r&&(!best||r.cost<best.cost))best={corners:c,cost:r.cost,ok:r.ok,n:g.n}}
-    if(best&&best.ok&&g.n>=20)break}
-  return best;
-};
-/* Von Hand gesetzte Ecken auf die Feldkreuzungen einrasten */
-V.prototype.refine=function(img,corners){
-  const {w,h}=this,cs=V.sortCorners(corners);let H=fitH([[0,0],[8,0],[8,8],[0,8]],cs,Math.max(w,h));if(!H)return corners;
-  const {pts}=saddles(img,w,h);let n=0;
-  for(const tol of[.3,.15,.1]){const S=[],D=[];for(let J=1;J<8;J++)for(let I=1;I<8;I++){const c=apply(H,I,J),e=apply(H,I+1,J),f=apply(H,I,J+1),L=Math.min(Math.hypot(e[0]-c[0],e[1]-c[1]),Math.hypot(f[0]-c[0],f[1]-c[1]));
-      let b=null,bd=tol*L;for(const p of pts){const d=Math.hypot(p.x-c[0],p.y-c[1]);if(d<bd){bd=d;b=p}}if(b){S.push([I,J]);D.push([b.x,b.y])}}
-    if(S.length<14||new Set(S.map(s=>s[1])).size<3||new Set(S.map(s=>s[0])).size<3)return n?best:corners;
-    H=fitH(S,D,Math.max(w,h));if(!H)return corners;n=S.length;var best=[[0,0],[8,0],[8,8],[0,8]].map(p=>apply(H,p[0],p[1]))}
-  const L=Math.hypot(cs[1][0]-cs[0][0],cs[1][1]-cs[0][1])/8;
-  return best.every((p,i)=>Math.hypot(p[0]-cs[i][0],p[1]-cs[i][1])<.6*L)?best:corners;
-};
-if(typeof module!=='undefined'&&module.exports)module.exports=V;
-})(typeof window!=='undefined'?window:globalThis);
+
+  /* Finds the crossings in an image from Vision.prep(). Returns
+       points      list of {x, y, v, th}, strongest first: position (with fractions of a pixel), strength,
+                   and the directions of the two edges in radians
+       brightness  function (x, y): interpolated brightness of the smoothed image, 0..255 */
+  function crossings(img, w, h) {
+    // Gray image, smoothed with the kernel 1 4 6 4 1 in both directions
+    const rows = new Float32Array(w * h);
+    const gray = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      gray[i] = img[i * 3] * 0.35 + img[i * 3 + 1] * 0.5 + img[i * 3 + 2] * 0.15;
+    }
+    const KERNEL = [1, 4, 6, 4, 1];
+    for (let y = 0; y < h; y++) {
+      for (let x = 2; x < w - 2; x++) {
+        let sum = 0;
+        for (let k = -2; k <= 2; k++) {
+          sum += KERNEL[k + 2] * gray[y * w + x + k];
+        }
+        rows[y * w + x] = sum / 16;
+      }
+    }
+    for (let y = 2; y < h - 2; y++) {
+      for (let x = 0; x < w; x++) {
+        let sum = 0;
+        for (let k = -2; k <= 2; k++) {
+          sum += KERNEL[k + 2] * rows[(y + k) * w + x];
+        }
+        gray[y * w + x] = sum / 16;
+      }
+    }
+
+    // A crossing is a saddle point of the brightness: the determinant of the second derivatives is negative
+    const D = 3; // distance for the derivatives
+    const BORDER = 13;
+    const strength = new Float32Array(w * h);
+    for (let y = BORDER; y < h - BORDER; y++) {
+      for (let x = BORDER; x < w - BORDER; x++) {
+        const p = y * w + x;
+        const c = 2 * gray[p];
+        const xx = gray[p + D] + gray[p - D] - c;
+        const yy = gray[p + D * w] + gray[p - D * w] - c;
+        const xy =
+          (gray[p + D * w + D] + gray[p - D * w - D] - gray[p + D * w - D] - gray[p - D * w + D]) / 4;
+        const s = xy * xy - xx * yy;
+        strength[p] = s > 0 ? s : 0;
+      }
+    }
+
+    // Local maxima in a neighborhood of 9 x 9 pixels
+    const maxima = [];
+    for (let y = BORDER; y < h - BORDER; y++) {
+      next: for (let x = BORDER; x < w - BORDER; x++) {
+        const p = y * w + x;
+        const v = strength[p];
+        if (v < 25) {
+          continue;
+        }
+        for (let j = -4; j <= 4; j++) {
+          for (let i = -4; i <= 4; i++) {
+            const other = strength[p + j * w + i];
+            // Of several equal values the first one counts
+            if (other > v || (other === v && (j < 0 || (j === 0 && i < 0)))) {
+              continue next;
+            }
+          }
+        }
+        maxima.push([v, x, y]);
+      }
+    }
+    maxima.sort((a, b) => b[0] - a[0]);
+
+    const brightness = (x, y) => {
+      const X = x | 0;
+      const Y = y | 0;
+      const a = x - X;
+      const b = y - Y;
+      const p = Y * w + X;
+      return (
+        (gray[p] * (1 - a) + gray[p + 1] * a) * (1 - b) + (gray[p + w] * (1 - a) + gray[p + w + 1] * a) * b
+      );
+    };
+
+    const points = [];
+    for (const [v, x0, y0] of maxima.slice(0, 1500)) {
+      // Exact position: where the gradient is zero (one Newton step)
+      const p = y0 * w + x0;
+      const gx = (gray[p + D] - gray[p - D]) / 2 / D;
+      const gy = (gray[p + D * w] - gray[p - D * w]) / 2 / D;
+      const xx = (gray[p + D] + gray[p - D] - 2 * gray[p]) / D / D;
+      const yy = (gray[p + D * w] + gray[p - D * w] - 2 * gray[p]) / D / D;
+      const xy =
+        (gray[p + D * w + D] + gray[p - D * w - D] - gray[p + D * w - D] - gray[p - D * w + D]) / 4 / D / D;
+      const det = xx * yy - xy * xy;
+      let x = x0 - (yy * gx - xy * gy) / det;
+      let y = y0 - (xx * gy - xy * gx) / det;
+      if (!(Math.hypot(x - x0, y - y0) < 3)) {
+        x = x0;
+        y = y0;
+      }
+
+      // Check the brightness on a circle around the point: it must have enough contrast, look the same after
+      // half a turn, and change between bright and dark exactly four times
+      let point = null;
+      for (const r of [9, 6]) {
+        const N = 32;
+        const ring = [];
+        let mean = 0;
+        for (let k = 0; k < N; k++) {
+          ring[k] = brightness(
+            x + r * Math.cos((k * 2 * Math.PI) / N),
+            y + r * Math.sin((k * 2 * Math.PI) / N),
+          );
+          mean += ring[k] / N;
+        }
+        let power = 0;
+        let symmetry = 0;
+        for (let k = 0; k < N; k++) {
+          ring[k] -= mean;
+          power += ring[k] * ring[k];
+        }
+        for (let k = 0; k < N; k++) {
+          symmetry += ring[k] * ring[(k + N / 2) % N];
+        }
+        if (Math.sqrt(power / N) < 7 || symmetry / power < 0.45) {
+          continue;
+        }
+        const edges = []; // angles where the brightness changes
+        for (let k = 0; k < N; k++) {
+          const a = ring[k];
+          const b = ring[(k + 1) % N];
+          if (a < 0 !== b < 0) {
+            edges.push(((k + a / (a - b)) * 2 * Math.PI) / N);
+          }
+        }
+        if (edges.length !== 4) {
+          continue;
+        }
+        // Opposite edges belong to the same line
+        const th = [(edges[0] + edges[2] - Math.PI) / 2, (edges[1] + edges[3] - Math.PI) / 2];
+        point = { x, y, v, th };
+        break;
+      }
+      if (point) {
+        points.push(point);
+      }
+    }
+    return { points, brightness };
+  }
+
+  /* Angle between two lines in radians, 0..pi/2 */
+  const lineAngle = (a, b) => {
+    const d = Math.abs(a - b) % Math.PI;
+    return Math.min(d, Math.PI - d);
+  };
+
+  /* Connects crossings to grids. Returns the two best ones as {n, H, points}: number of crossings that fit
+     (49 at most), homography from grid to image coordinates, and the crossings as [[i, j], [x, y], point]. */
+  function grids(img, w, h) {
+    const { points, brightness } = crossings(img, w, h);
+    const size = Math.max(w, h);
+
+    // Buckets of 40 x 40 pixels for a fast search in the neighborhood
+    const BUCKET = 40;
+    const cols = Math.ceil(w / BUCKET);
+    const buckets = new Map();
+    points.forEach((p, i) => {
+      p.i = i;
+      const k = ((p.y / BUCKET) | 0) * cols + ((p.x / BUCKET) | 0);
+      (buckets.get(k) || buckets.set(k, []).get(k)).push(p);
+    });
+    /* Calls visit(point) for all points in the buckets around (x, y), at least those within the radius r */
+    const around = (x, y, r, visit) => {
+      for (let j = ((y - r) / BUCKET) | 0; j <= (((y + r) / BUCKET) | 0); j++) {
+        for (let i = ((x - r) / BUCKET) | 0; i <= (((x + r) / BUCKET) | 0); i++) {
+          for (const p of buckets.get(j * cols + i) || []) {
+            visit(p);
+          }
+        }
+      }
+    };
+    /* The point closest to (x, y) within the radius r for which accept(point) is true, or null */
+    const nearest = (x, y, r, accept) => {
+      let best = null;
+      let bestDistance = r;
+      around(x, y, r, (p) => {
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < bestDistance && (!accept || accept(p))) {
+          best = p;
+          bestDistance = d;
+        }
+      });
+      return best;
+    };
+
+    /* Which of the four squares around p are the bright ones? 1: those in the directions a + b and -a - b,
+       -1: the other two, 0: unknown. a, b: steps to the neighboring crossings.
+       The sign changes from each crossing to the next. */
+    const polarity = (p, a, b) => {
+      const length = Math.min(Math.hypot(...a), Math.hypot(...b));
+      const k = Math.min(0.3, 8 / length);
+      let sum = 0;
+      for (const [i, j, sign] of [
+        [1, 1, 1],
+        [-1, -1, 1],
+        [1, -1, -1],
+        [-1, 1, -1],
+      ]) {
+        const x = p.x + k * (i * a[0] + j * b[0]);
+        const y = p.y + k * (i * a[1] + j * b[1]);
+        if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) {
+          return 0;
+        }
+        sum += sign * brightness(x, y);
+      }
+      return Math.sign(sum);
+    };
+
+    /* Step [dx, dy] from a crossing to the next one in the direction angle, or null */
+    const findStep = (start, angle) => {
+      let best = null;
+      let bestDistance = 1e9;
+      const r = size / 7;
+      around(start.x, start.y, r, (p) => {
+        if (p === start) {
+          return;
+        }
+        const dx = p.x - start.x;
+        const dy = p.y - start.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 13 || d > r || d >= bestDistance || lineAngle(Math.atan2(dy, dx), angle) > 0.16) {
+          return;
+        }
+        // One of its edges must run in the same direction
+        if (Math.min(lineAngle(p.th[0], angle), lineAngle(p.th[1], angle)) > 0.3) {
+          return;
+        }
+        best = [dx, dy];
+        bestDistance = d;
+      });
+      return best;
+    };
+
+    /* Extends the grid from one crossing to its neighbors, step by step.
+       a, b: first steps in the directions i and j, sign: polarity of the start.
+       Returns a map from 'i,j' to {p: point, a, b: local steps}. */
+    const grow = (start, a, b, sign) => {
+      const grid = new Map([['0,0', { p: start, a, b }]]);
+      const queue = [[0, 0]];
+      while (queue.length && grid.size < 90) {
+        const [i, j] = queue.shift();
+        const cell = grid.get(i + ',' + j);
+        for (const [di, dj] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ]) {
+          const I = i + di;
+          const J = j + dj;
+          const key = I + ',' + J;
+          if (grid.has(key) || Math.abs(I) > 8 || Math.abs(J) > 8) {
+            continue;
+          }
+          const step = di ? cell.a.map((v) => v * di) : cell.b.map((v) => v * dj);
+          const next = nearest(
+            cell.p.x + step[0],
+            cell.p.y + step[1],
+            0.24 * Math.hypot(...step),
+            (p) => polarity(p, cell.a, cell.b) === ((I + J) % 2 ? -sign : sign),
+          );
+          if (!next) {
+            continue;
+          }
+          const d = [next.x - cell.p.x, next.y - cell.p.y];
+          grid.set(key, {
+            p: next,
+            a: di ? d.map((v) => v * di) : cell.a,
+            b: dj ? d.map((v) => v * dj) : cell.b,
+          });
+          queue.push([I, J]);
+        }
+      }
+      return grid;
+    };
+
+    const fit = (list) =>
+      fitHomography(
+        list.map((m) => m[0]),
+        list.map((m) => m[1]),
+        size,
+      );
+
+    /* Crossings that are where the homography H predicts them, as [[i, j], [x, y], point].
+       tolerance: allowed distance as a fraction of the step width */
+    const matches = (H, sign, tolerance) => {
+      const list = [];
+      const seen = new Set();
+      for (let j = -8; j <= 8; j++) {
+        for (let i = -8; i <= 8; i++) {
+          const c = project(H, i, j);
+          const right = project(H, i + 1, j);
+          const up = project(H, i, j + 1);
+          if (1 + H[6] * i + H[7] * j <= 0) {
+            continue; // beyond the horizon
+          }
+          const width = Math.min(distance(right, c), distance(up, c));
+          if (!(width > 8 && width < w) || c[0] < 0 || c[1] < 0 || c[0] >= w || c[1] >= h) {
+            continue;
+          }
+          const p = nearest(c[0], c[1], Math.max(2, width * tolerance));
+          if (
+            p &&
+            !seen.has(p) &&
+            polarity(p, [right[0] - c[0], right[1] - c[1]], [up[0] - c[0], up[1] - c[1]]) ===
+              ((i + j) % 2 ? -sign : sign)
+          ) {
+            seen.add(p);
+            list.push([[i, j], [p.x, p.y], p]);
+          }
+        }
+      }
+      return list;
+    };
+
+    /* The 7 x 7 part of the grid with the most crossings: a board does not have more */
+    const bestWindow = (list) => {
+      let best = null;
+      for (let j0 = -8; j0 <= 2; j0++) {
+        for (let i0 = -8; i0 <= 2; i0++) {
+          const inside = list.filter(([[i, j]]) => i >= i0 && i < i0 + 7 && j >= j0 && j < j0 + 7);
+          if (!best || inside.length > best.length) {
+            best = inside;
+          }
+        }
+      }
+      return best;
+    };
+
+    const result = [];
+    const used = new Map(); // in how many grids a crossing already is
+    for (const start of points.slice(0, 260)) {
+      if ((used.get(start.i) || 0) > 1) {
+        continue;
+      }
+      const a = findStep(start, start.th[0]);
+      const b = findStep(start, start.th[1]);
+      if (!a || !b) {
+        continue;
+      }
+      const ratio = Math.hypot(...a) / Math.hypot(...b);
+      if (ratio > 3 || ratio < 0.33) {
+        continue;
+      }
+      const sign = polarity(start, a, b);
+      if (!sign) {
+        continue;
+      }
+      const grid = grow(start, a, b, sign);
+      if (grid.size < 9) {
+        continue;
+      }
+      // Fit a homography and collect the matching crossings again, three times
+      let list = [...grid].map(([key, cell]) => [key.split(',').map(Number), [cell.p.x, cell.p.y], cell.p]);
+      let H = null;
+      for (let round = 0; round < 3; round++) {
+        H = fit(list);
+        if (!H) {
+          break;
+        }
+        const better = matches(H, sign, round ? 0.09 : 0.14);
+        if (better.length < 9) {
+          H = null;
+          break;
+        }
+        list = better;
+      }
+      if (!H) {
+        continue;
+      }
+      list = bestWindow(list);
+      H = fit(list);
+      if (!H) {
+        continue;
+      }
+      list.forEach((m) => used.set(m[2].i, (used.get(m[2].i) || 0) + 1));
+      result.push({ n: list.length, H, points: list });
+      if (list.length >= 42) {
+        break; // nearly complete, no need to look any further
+      }
+    }
+    return result.sort((a, b) => b.n - a.n).slice(0, 2);
+  }
+
+  /* Locates the board. img: from prep(), fen: position on the board (start position by default).
+     Returns null or
+       corners  the four board corners in pixels
+       cost     see calibrate(), lower is better
+       ok       the colors of pieces and squares fit the position
+       n        number of crossings that were found, 49 at most */
+  Vision.prototype.find = function (img, fen) {
+    const { w, h } = this;
+    let best = null;
+    for (const grid of grids(img, w, h)) {
+      if (grid.n < 12) {
+        continue;
+      }
+      // Some crossings may be hidden, so the board can have several positions within the grid. Try all of them.
+      const is = grid.points.map((m) => m[0][0]);
+      const js = grid.points.map((m) => m[0][1]);
+      const iMin = Math.min(...is);
+      const iMax = Math.max(...is);
+      const jMin = Math.min(...js);
+      const jMax = Math.max(...js);
+      for (let j = jMax - 7; j <= jMin - 1; j++) {
+        for (let i = iMax - 7; i <= iMin - 1; i++) {
+          const corners = BOARD_CORNERS.map((p) => project(grid.H, p[0] + i, p[1] + j));
+          const visible = (p) => p[0] > -w * 0.02 && p[1] > -h * 0.02 && p[0] < w * 1.02 && p[1] < h * 1.02;
+          if (!corners.every(visible)) {
+            continue;
+          }
+          const r = this.calibrate(img, corners, fen, true);
+          if (r && (!best || r.cost < best.cost)) {
+            best = { corners, cost: r.cost, ok: r.ok, n: grid.n };
+          }
+        }
+      }
+      if (best && best.ok && grid.n >= 20) {
+        break;
+      }
+    }
+    return best;
+  };
+
+  /* Snaps corners that were set by hand, or that have moved a little, to the crossings of the squares.
+     Returns the new corners counterclockwise, or the same array object if that is not possible. */
+  Vision.prototype.refine = function (img, corners) {
+    const { w, h } = this;
+    const size = Math.max(w, h);
+    const sorted = Vision.sortCorners(corners);
+    let H = fitHomography(BOARD_CORNERS, sorted, size);
+    if (!H) {
+      return corners;
+    }
+    const { points } = crossings(img, w, h);
+    let best = corners;
+    // Allowed distance between expected and real crossing as a fraction of a square, stricter in each round
+    for (const tolerance of [0.3, 0.15, 0.1]) {
+      const src = [];
+      const dst = [];
+      for (let j = 1; j < 8; j++) {
+        for (let i = 1; i < 8; i++) {
+          const c = project(H, i, j);
+          const width = Math.min(distance(project(H, i + 1, j), c), distance(project(H, i, j + 1), c));
+          let nearest = null;
+          let nearestDistance = tolerance * width;
+          for (const p of points) {
+            const d = Math.hypot(p.x - c[0], p.y - c[1]);
+            if (d < nearestDistance) {
+              nearestDistance = d;
+              nearest = p;
+            }
+          }
+          if (nearest) {
+            src.push([i, j]);
+            dst.push([nearest.x, nearest.y]);
+          }
+        }
+      }
+      // Needs enough crossings that are not all in one or two rows
+      if (
+        src.length < 14 ||
+        new Set(src.map((s) => s[1])).size < 3 ||
+        new Set(src.map((s) => s[0])).size < 3
+      ) {
+        return best;
+      }
+      H = fitHomography(src, dst, size);
+      if (!H) {
+        return corners;
+      }
+      best = BOARD_CORNERS.map((p) => project(H, p[0], p[1]));
+    }
+    // A corner that moves by more than 0.6 squares means that the wrong crossings were matched
+    const square = Math.hypot(sorted[1][0] - sorted[0][0], sorted[1][1] - sorted[0][1]) / 8;
+    return best.every((p, i) => distance(p, sorted[i]) < 0.6 * square) ? best : corners;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Vision;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

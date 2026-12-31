@@ -1,0 +1,69 @@
+# Move recognition
+
+## Basic idea
+
+The starting position is known, and pressing the clock tells when a move is complete. So the question is never "which piece is on this square?" but **"which legal move explains the change in the picture best?"** This works without a neural network and without training data.
+
+## Steps
+
+1. **Find the board** (`find.js`): look for the crossings between squares, build a grid from them and use the pieces to find out which way round it lies. Corners set by hand snap to the grid (`refine`).
+2. **Camera position** (`geometry`, `calibrate`): the four corners give viewing angle, focal length, piece height and rotation. The best solution is the one whose predicted areas have the most uniform colors.
+3. **Masks** (`build`, `render`): predict the picture area of every piece on every square, including pieces that hide others behind them. A piece may stand at nine positions within its square.
+4. **Choose pictures** (`pickImage` in `cam.js`): after the clock is pressed, collect steady pictures without a hand and combine up to three of them by median.
+5. **Align** (`align`): remove small camera movements, changes in brightness and color casts.
+6. **Rate the moves** (`decode`):
+   - `quick` checks all legal moves, `fine` looks closer at the best 26.
+   - `fine` transfers the look of the moved piece from its old square to the new one. This helps most with dark pieces on dark squares.
+   - Up to 12 positions stay open in parallel, so later pictures can correct earlier mistakes.
+7. **Second look:** if a move is uncertain or looks odd, it is checked again with new pictures.
+8. **Illegal moves** (`odd`): if a move against the rules explains the picture clearly better than any legal one, the clock stops. Both looks have to agree.
+
+A move counts as certain if it is more than 1 point ahead of the next best explanation and has more than 0.4 points itself (`result`). One point is roughly the area of a pawn.
+
+## Tuning constants in `vision.js`
+
+| Name | Value | Meaning |
+|---|---|---|
+| `BEAM` | 12 | positions followed in parallel |
+| `NEG` | 0.3 | how much a missing change counts against a move |
+| `SH` | 0.8 | penalty for explaining a change as a shadow |
+| `ABS` | 0.2 | weight of the comparison with the complete position |
+| `SPR` | 0.8 | weight of the look of the piece |
+| `WIDE`, `NMAX` | 4, 120 | noise model |
+
+Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improves one picture easily makes another one worse.
+
+## Measured results
+
+| Test | Result |
+|---|---|
+| Real game on a phone, recorded with version 3.0 and replayed with the current code | 7 of 7 half-moves, all certain |
+| Random games composed from photos of a real board, not used for tuning | 228 of 228 half-moves |
+| Two well-known games composed the same way, on three photos | 413 of 414 half-moves |
+| Illegal moves named exactly | 108 of 120 |
+| "No piece moved" noticed | 24 of 24 |
+| False alarms on legal moves | 0 of 288 |
+
+**What this means:** there is only **one** real game so far, with 7 half-moves. The other numbers come from pictures that were composed from photos of one board. A long real game with castling, many captures and changing light is still missing. Logs of such games are welcome.
+
+## Known limits
+
+- **Viewing angle:** at least 45°, better 60° or more.
+- **Dark on dark:** pieces and squares of nearly the same color are the hardest case. A picture of the empty board ("More precise") helps, a flash does not.
+- **Finding the board:** can fail if the photo is taken diagonally across a corner. Setting the corners by hand always works.
+- **Promotion** counts as a queen. Correct other pieces in the move list.
+- **Start:** a game has to begin from the starting position.
+
+## Evaluating a log
+
+Every game has a log that can be downloaded as a ZIP file from the bottom of the game view.
+
+1. Unzip it to its own folder below `private/logs/`. The folder `private/` is ignored by Git, because logs contain pictures of your room and device IDs.
+2. Write the moves that were really played to `moves.txt`, in standard notation and separated by spaces, for example `e4 e5 Bc4 Na6`. Corrections made during the game are in the log as `correction`.
+3. Run `bash app/test/replay.sh <folder name>`. It shows result, margin and alternatives for every move.
+
+`log.jsonl` has one line per event: `setup` (device, camera), `camera` (view, corners), `begin`, `press`, `move` (with `margin`, `own`, `odd`, `dbg`), `alarm`, `correction`, `end`, `error`. `003.jpg` is the picture after half-move 3, `003b.jpg` the second look, `empty.jpg` the empty board.
+
+## Tests with your own photos
+
+The photo based tests need pictures of a board in `private/photos/`, taken from the same position: `<name>_start.jpg` with the starting position and `<name>_empty.jpg` without pieces, for the names `normal`, `normal2`, `wide` and `flash`. `python3 app/test/prepare_photos.py` prepares them. Without the photos these tests are skipped.

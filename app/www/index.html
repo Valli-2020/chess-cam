@@ -1,374 +1,220 @@
-<!DOCTYPE html>
-<html lang="de">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>Schachuhr</title>
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="review.css">
-<link rel="stylesheet" href="remote.css">
-<style>
-:root{--bg:#0f0f10;--idle:#19191b;--fg:#f2f2f0;--mut:#77777c;--on:#f2f2f0;--onfg:#111;--warn:#e5484d}
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden}
-body{background:var(--bg);color:var(--fg);font:15px system-ui,-apple-system,Segoe UI,sans-serif;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-button,input,select{font:inherit;color:inherit}
-button{cursor:pointer;border:0;background:none}
-</style>
-</head>
-<body>
-<style>
-#app{display:flex;flex-direction:column;height:100dvh;gap:6px;padding:max(6px,env(safe-area-inset-top)) 6px max(6px,env(safe-area-inset-bottom))}
-.side{flex:1;position:relative;border-radius:22px;background:var(--idle);display:flex;align-items:center;justify-content:center;width:100%;transition:background .15s,color .15s}
-.side.top{transform:rotate(180deg)}
-.side.active{background:var(--on);color:var(--onfg)}
-.side.low{color:var(--warn)}
-.side.flag{background:var(--warn);color:#fff}
-.time{font-size:min(23vw,22vh);font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
-.time.long{font-size:min(17vw,20vh)}
-.meta{position:absolute;bottom:16px;left:20px;right:20px;display:flex;justify-content:space-between;font-size:13px;opacity:.5;letter-spacing:.08em;text-transform:uppercase}
-.last{position:absolute;top:18px;left:20px;right:20px;display:flex;justify-content:space-between;align-items:baseline;font-size:22px;font-weight:500}
-.last small{font-size:15px;font-weight:600}
-.last .mat{font-size:16px;opacity:.7}
-#ev{height:8px;border-radius:4px;background:#3a3a3f;overflow:hidden;flex:none}#ev[hidden]{display:none}
-#ev i{display:block;height:100%;width:50%;background:#f2f2f0;transition:width .3s}
-#msg{flex:none;min-height:44px;border-radius:12px;background:#e8c14a;color:#111;font-weight:600;padding:8px 14px;width:100%}#msg[hidden]{display:none}
-#game{position:relative}#game::after{content:"";position:absolute;right:9px;top:9px;width:9px;height:9px;border-radius:50%;background:#55555a}
-#game[data-s=ok]::after{background:#7cc47f}#game[data-s=setup]::after{background:#e8c14a}
-#bar{display:flex;justify-content:center;gap:clamp(6px,3vw,24px)}
-#bar button{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--mut)}
-#bar button:hover{color:var(--fg);background:var(--idle)}
-#bar svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-@media(orientation:landscape){#app{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr auto auto auto}.side.top{transform:none}.side.bottom{grid-column:2;grid-row:1}#bar,#ev,#msg{grid-column:1/3}.time{font-size:min(12vw,36vh)}.time.long{font-size:min(9vw,30vh)}}
-</style>
-<main id="app">
-  <button class="side top" id="s1"><span class="last"><span class="mv"></span><span class="mat"></span></span><span class="time"></span><span class="meta"><span>Schwarz</span><span class="moves"></span></span></button>
-  <button id="msg" hidden></button>
-  <div id="ev" hidden><i></i></div>
-  <nav id="bar">
-    <button id="reset" aria-label="Zurücksetzen"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></button>
-    <button id="pause" aria-label="Start oder Pause"></button>
-    <button id="game" data-s="off" aria-label="Partie und Züge"><svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
-    <button id="cam" aria-label="Kamera"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/></svg></button>
-    <button id="settings" aria-label="Einstellungen"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button>
-    <button id="sound" aria-label="Ton"></button>
-    <button id="full" aria-label="Vollbild"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
-  </nav>
-  <button class="side bottom" id="s0"><span class="last"><span class="mv"></span><span class="mat"></span></span><span class="time"></span><span class="meta"><span>Weiß</span><span class="moves"></span></span></button>
-</main>
+<!doctype html>
+<!-- The chess clock, opened on the second device through the server in the app -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+    <title>ChessCam clock</title>
 
-<style>
-dialog{margin:auto;width:min(420px,calc(100% - 24px));max-height:92dvh;overflow:auto;background:#161618;color:var(--fg);border:1px solid #2a2a2e;border-radius:20px;padding:22px}
-dialog::backdrop{background:#000b}
-h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.1em;margin:0 0 10px;font-weight:500}
-#presets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:22px}
-#presets button{padding:12px 0;border-radius:12px;background:#222225;font-variant-numeric:tabular-nums}
-.grid{display:grid;grid-template-columns:70px 1fr 1fr 1fr;gap:8px;align-items:center;margin-bottom:18px}
-.grid small{color:var(--mut);text-align:center}
-.ccrow{display:grid;grid-template-columns:1fr 92px;gap:8px;margin-bottom:8px}.ccrow[hidden],.ccout:empty{display:none}.ccrow input{text-align:left!important;padding-left:14px!important}.ccrow button,.ccout button{background:#222225;border-radius:10px;min-height:44px;padding:8px 12px}.ccout{margin-bottom:10px;font-size:15px;line-height:1.4;color:#c9c9ce}.ccout.bad{color:#e8c14a}.ccout div{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ccout button[aria-pressed=true]{background:#f2f2f0;color:#111;font-weight:600}.ccout+h2{margin-top:18px}
-#elorow{margin-bottom:18px}#elorow[hidden]{display:none}#elorow input{width:100%;height:36px;accent-color:#f2f2f0}#n0:disabled,#n1:disabled{opacity:.5}
-input[type=text],input[type=number],select{width:100%;background:#222225;border:0;border-radius:10px;padding:10px;text-align:center;user-select:text;-webkit-user-select:text}
-.row{display:grid;grid-template-columns:1fr 100px;gap:8px;margin-bottom:22px}
-.actions{display:flex;gap:8px}
-.actions button{flex:1;padding:13px;border-radius:12px;background:#222225}
-.actions .primary{background:var(--on);color:var(--onfg);font-weight:600}
-</style>
-<dialog id="dlg">
-  <form id="form">
-    <h2>Gegner</h2>
-    <div class="row" style="grid-template-columns:1fr;margin-bottom:10px"><select id="foe" aria-label="Gegner"><option value="">Zwei Spieler</option><option value="1">Bot, ich spiele Weiß</option><option value="0">Bot, ich spiele Schwarz</option></select></div>
-    <div id="elorow" hidden><label for="elo">Stärke des Bots: <b id="elov"></b> Elo</label><input id="elo" type="range" min="400" max="2800" step="50"></div>
-    <h2>Namen für die Elo-Wertung</h2>
-    <div class="row" style="grid-template-columns:1fr 1fr"><input id="n0" type="text" maxlength="20" autocomplete="off" aria-label="Name Weiß"><input id="n1" type="text" maxlength="20" autocomplete="off" aria-label="Name Schwarz"></div>
-    <h2>Elo von chess.com übernehmen</h2>
-    <div class="ccrow"><input id="cc0" type="text" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Benutzername Weiß" aria-label="chess.com-Benutzername Weiß"><button type="button" id="ccb0">Holen</button></div><div class="ccout" id="cco0" aria-live="polite"></div>
-    <div class="ccrow"><input id="cc1" type="text" maxlength="30" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Benutzername Schwarz" aria-label="chess.com-Benutzername Schwarz"><button type="button" id="ccb1">Holen</button></div><div class="ccout" id="cco1" aria-live="polite"></div>
-    <h2>Schnellwahl (min + s)</h2>
-    <div id="presets"></div>
-    <h2>Eigene Zeit</h2>
-    <div class="grid">
-      <span></span><small>Std</small><small>Min</small><small>Sek</small>
-      <span>Weiß</span><input id="h0" type="number" min="0" max="9" inputmode="numeric" aria-label="Weiß Stunden"><input id="m0" type="number" min="0" max="59" inputmode="numeric" aria-label="Weiß Minuten"><input id="c0" type="number" min="0" max="59" inputmode="numeric" aria-label="Weiß Sekunden">
-      <span>Schwarz</span><input id="h1" type="number" min="0" max="9" inputmode="numeric" aria-label="Schwarz Stunden"><input id="m1" type="number" min="0" max="59" inputmode="numeric" aria-label="Schwarz Minuten"><input id="c1" type="number" min="0" max="59" inputmode="numeric" aria-label="Schwarz Sekunden">
-    </div>
-    <h2>Zugbonus (Sekunden)</h2>
-    <div class="row">
-      <select id="mode" aria-label="Modus"><option value="fischer">Fischer (Inkrement)</option><option value="bronstein">Bronstein</option><option value="delay">Verzögerung</option></select>
-      <input id="inc" type="number" min="0" max="180" inputmode="numeric" aria-label="Bonus in Sekunden">
-    </div>
-    <h2>Stockfish-Bewertung</h2>
-    <div class="row" style="grid-template-columns:1fr"><select id="live" aria-label="Bewertung"><option value="0">Erst nach der Partie zeigen</option><option value="1">Live nach jedem Zug zeigen</option></select></div>
-    <h2>Regelwächter</h2>
-    <div class="row" style="grid-template-columns:1fr"><select id="guard" aria-label="Regelwächter"><option value="1">Bei illegalem Zug Uhr stoppen</option><option value="0">Aus</option></select></div>
-    <div class="actions" style="margin-bottom:8px"><button type="button" id="games">Frühere Partien</button></div>
-    <div class="actions"><button type="button" id="cancel">Abbrechen</button><button class="primary">Übernehmen</button></div>
-  </form>
-</dialog>
+    <!-- Full screen when opened from the home screen -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 
-<style>#ill h3{font-size:24px;font-weight:600;color:#ff7a7d;margin-bottom:6px}#ill b{display:block;font-size:20px;font-weight:600;margin-bottom:6px}#ill p{font-size:16px;line-height:1.45;color:#c9c9ce;margin-bottom:18px}#ill .actions{flex-direction:column}</style>
-<style>#pair h3{font-size:22px;font-weight:600;margin-bottom:8px}#pair p{font-size:16px;line-height:1.45;color:#c9c9ce;margin-bottom:14px}#pc{width:100%;background:#222225;border:0;border-radius:12px;padding:14px;text-align:center;font-size:28px;letter-spacing:.2em;font-variant-numeric:tabular-nums;margin-bottom:10px;user-select:text;-webkit-user-select:text}#pe{min-height:24px;color:#e8c14a!important}</style>
-<dialog id="pair"><form id="pform"><h3>Mit dem Kamera-Handy verbinden</h3><p>Scanne den QR-Code in der App oder tippe den sechsstelligen Code ein, der darunter steht.</p><input id="pc" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-label="Sechsstelliger Code"><p id="pe" aria-live="polite"></p><div class="actions"><button type="button" id="px">Ohne Kamera</button><button class="primary">Verbinden</button></div></form></dialog>
-<dialog id="ill"><h3 id="ill-t"></h3><b id="ill-m"></b><p id="ill-w"></p><div class="actions"><button id="ill-u" class="primary">Zug zurückgenommen</button><button id="ill-l">Zug war legal</button></div></dialog>
+    <link rel="stylesheet" href="review.css" />
+    <link rel="stylesheet" href="remote.css" />
+    <link rel="stylesheet" href="clock.css" />
+  </head>
+  <body>
+    <main id="app">
+      <!-- Black's clock: last move, material, time, name, number of moves -->
+      <button id="s1" class="side top">
+        <span class="last"><span class="mv"></span><span class="mat"></span></span>
+        <span class="time"></span>
+        <span class="meta"><span>Black</span><span class="moves"></span></span>
+      </button>
 
-<script src="chess.js"></script>
-<script src="vision.js"></script>
-<script src="link.js"></script>
-<script src="remote.js"></script>
-<script src="review.js"></script>
-<script src="bot.js"></script>
-<script>
-const $=id=>document.getElementById(id);
-const sides=[$('s0'),$('s1')],dlg=$('dlg');
-let cfg={t:[300,300],inc:3,mode:'fischer',sound:true,live:false,guard:true,bot:null,elo:1200,names:['',''],cc:['','']};
-try{Object.assign(cfg,JSON.parse(localStorage.getItem('chessclock'))||{})}catch(e){}
-const save=()=>{try{localStorage.setItem('chessclock',JSON.stringify(cfg))}catch(e){}};
+      <!-- Notice bar and evaluation bar, only shown when needed -->
+      <button id="msg" hidden></button>
+      <div id="ev" hidden><i></i></div>
 
-// active: Seite, deren Uhr läuft bzw. nach der Pause läuft
-let rem,moves,active,running,over,last,used,audio,lock,hist=[];
-// Verbindung zur Kamera; ohne Kamera läuft die Uhr ganz normal
-let st=null,peers=0;
-const key=(()=>{const k=new URLSearchParams(location.search).get('k');try{if(k)localStorage.setItem('chessclock-key',k);return k||localStorage.getItem('chessclock-key')||''}catch(e){return k||''}})();
-let skipped=false;   // Ausrichten weggetippt: ohne Kamera spielen
-/* Ohne QR-Scan verbinden: Zahlencode vom Kamera-Handy eintippen */
-function pair(){const d=$('pair');if(d.open)return;d.showModal();$('pc').focus()}
-$('pform').onsubmit=async e=>{e.preventDefault();const c=$('pc').value.replace(/\D/g,''),o=$('pe');if(c.length!==6){o.textContent='Der Code hat sechs Ziffern.';return}
-  o.textContent='Verbinde …';try{const r=await fetch('/api/pair?c='+c);if(r.status===200){location.href='/?k='+encodeURIComponent(await r.text());return}o.textContent=r.status===429?'Zu viele Versuche. Warte eine Minute.':'Der Code stimmt nicht. Schau noch einmal auf das Kamera-Handy.'}catch(x){o.textContent='Keine Verbindung zum Kamera-Handy.'}};
-$('pc').oninput=()=>$('pe').textContent='';$('px').onclick=()=>$('pair').close();
-const link=Link('clock',key,m=>{
-  if(m.t==='hello'){link.send({t:'sync'});return}
-  if(m.t==='cc'){ccShow(m);return}
-  if(m.t==='arch'){rv.patch(m.date,m.analysis);return}
-  if(m.t==='games'){GamesList(m.list,m.players,g=>st&&g.date===st.date?rv.open(st):rv.open(g,0));return}
-  if(m.t!=='state')return;
-  st=m;adopt();
-  if(m.result&&!over&&active!==null){sync();running=false;over=true;wake(false);beep(440,.5)}
-  alarm();rv.update(st);rm.update(st);if(rem)render();botStep();
-  if(!st.ready&&!skipped&&!running&&!rv.opened&&!dlg.open)rm.open();
-},p=>{const c=p!==peers;peers=p;if(p===-2&&c)pair();if(c)rm.refresh();if(rem)render()});
-const send=m=>link.send(m);
-/* Anderes Gerät übernimmt mitten in der Partie: Uhrstand aus den erkannten Zügen herstellen */
-let joined=false,gid=0;
-function adopt(){
-  const n=st.moves.length,was=gid;gid=st.date;if(joined||!rem)return;joined=true;
-  if(!st.on||!n||st.result||running||!(active===null||was&&was!==st.date))return;
-  moves=[(n+1)>>1,n>>1];active=n%2;used=0;over=false;hist=[];
-  st.moves.forEach((m,i)=>{if(m.clk!=null)rem[i%2]=m.clk});
-  cfg.bot=st.bot?st.bot.side:null;if(st.bot)cfg.elo=st.bot.elo;if(st.names)cfg.names=st.names.slice();save();keep();
-}
-const rv=Review({send,key,visible:s=>s.live||!!s.result||!!s.archived,onclose:()=>botStep()});
-const bp=BotPanel({onclose(){seen='';render()}});
-const rm=Remote({send,key,peers:()=>peers,onclose(){skipped=true;botStep();if(rem)render()}});
+      <!-- Toolbar. Buttons without content get their icon from clock.js -->
+      <nav id="bar">
+        <button id="reset" aria-label="Reset">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /></svg>
+        </button>
+        <button id="pause" aria-label="Start or pause"></button>
+        <button id="game" data-s="off" aria-label="Game and moves">
+          <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+        </button>
+        <button id="cam" aria-label="Camera">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+            <circle cx="12" cy="13" r="3.500" />
+          </svg>
+        </button>
+        <button id="settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+            <circle cx="16" cy="7" r="2" />
+            <circle cx="8" cy="17" r="2" />
+          </svg>
+        </button>
+        <button id="sound" aria-label="Sound"></button>
+        <button id="full" aria-label="Full screen">
+          <svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" /></svg>
+        </button>
+      </nav>
 
-/* Bot: seine Uhr zählt nur die Rechenzeit. Während du für ihn ziehst, läuft keine Uhr. */
-const setupMsg=()=>({live:cfg.live,bot:cfg.bot,elo:cfg.elo,names:cfg.names});
-const botTurn=()=>cfg.bot!==null&&active===cfg.bot&&!over;
-let billed='';
-function botStep(force){force=force===true;
-  const b=st&&st.bot,m=b&&b.move,n=moves?moves[0]+moves[1]:0;
-  if(!rem||!botTurn()||running||!st||st.illegal||st.result||!b){bp.hide();return}
-  const l=st.moves[st.moves.length-1],flip=cfg.bot===0;
-  if(st.moves.length===n&&l&&!l.sure){const A=annotate(st),a=A.moves[n-1];if(a)bp.ask(A.fens[n-1],{san:a.san,from:a.uci.slice(0,2),to:a.uci.slice(2,4)},flip,()=>{send({t:'fix',ply:n,san:a.san});bp.hide()},()=>{bp.hide();openGame(n,true)},force);return}
-  if(!m||m.ply!==n+1||st.moves.length!==n){bp.hide();return}
-  const id=st.date+'/'+m.ply+m.san;if(billed!==id){billed=id;rem[cfg.bot]=Math.max(1000,rem[cfg.bot]-m.ms);beep(700,.08);render()}
-  bp.move(m,b.elo,flip,botDone,()=>{bp.hide();openGame(n,true)},force);
-}
-function botDone(){
-  const i=cfg.bot;if(!botTurn())return;bp.hide();hist[moves[0]+moves[1]+1]={rem:rem.slice(),moves:moves.slice(),active:i,used:0};
-  if(cfg.mode==='fischer')rem[i]+=cfg.inc*1000;moves[i]++;active=1-i;used=0;send({t:'press',side:i,clk:Math.round(rem[i])});run();keep();render();
-}
-/* Illegaler Zug: Uhr stoppen, warnen, zurücknehmen oder Erkennung korrigieren */
-const NAME={p:'Bauer',n:'Springer',b:'Läufer',r:'Turm',q:'Dame',k:'König'};let alarmed='';
-function alarm(){
-  const a=st.illegal,d=$('ill');if(!a){alarmed='';if(d.open)d.close();return}
-  const id=st.date+'/'+a.ply;if(alarmed===id)return;alarmed=id;
-  if(!cfg.guard&&a.kind!=='bot'){send({t:'legal'});return}
-  if(running)toggle();[0,.22,.44].forEach(t=>setTimeout(()=>beep(300,.16),t*1000));
-  const n=a.piece?NAME[a.piece.toLowerCase()]:'',ill=a.kind==='illegal';
-  $('ill-t').textContent=ill?'Illegaler Zug':a.still?'Keine Figur bewegt?':'Das passt zu keinem erlaubten Zug';
-  $('ill-m').textContent=ill?(a.white?'Weiß':'Schwarz')+': '+n+' '+a.from+' – '+a.to:'';$('ill-m').hidden=!ill;
-  $('ill-w').textContent=!ill?(a.still?'Die Uhr wurde gedrückt, aber auf dem Brett hat sich nichts verändert.':'Vielleicht wurde mehr als eine Figur bewegt oder eine Figur ist verrutscht.')
-    :a.why==='color'?(a.white?'Weiß':'Schwarz')+' war am Zug, bewegt wurde aber eine '+(a.white?'schwarze':'weiße')+' Figur.'
-    :a.why==='check'?'Der König steht im Schach und dieser Zug wehrt es nicht ab.':a.why==='pin'?'Danach stünde der eigene König im Schach.':a.why==='castle'?'Die Rochade ist hier nicht erlaubt.'
-    :'So darf '+(a.piece.toLowerCase()==='q'?'die ':'der ')+n+' hier nicht ziehen.';
-  $('ill-u').textContent=!ill&&a.still?'Zug wird nachgeholt':'Zug zurückgenommen';
-  $('ill-l').textContent='Zug war legal';
-  if(a.kind==='bot'){$('ill-t').textContent='Das ist nicht der Bot-Zug';$('ill-m').hidden=false;$('ill-m').textContent='Der Bot wollte '+DE(a.want);
-    $('ill-w').textContent=a.seen?'Auf dem Brett sehe ich '+(a.seen.san?DE(a.seen.san):NAME[a.seen.piece.toLowerCase()]+' '+a.seen.from+' – '+a.seen.to)+'. Stell die Figuren zurück und führ den Zug noch einmal aus.':a.none?'Auf dem Brett hat sich nichts verändert, oder der Zug passt nicht.':'Ich konnte den Zug nicht sicher erkennen. Schau kurz nach, ob alles richtig steht.';
-    $('ill-u').textContent='Ich stelle es zurück';$('ill-l').textContent='Steht richtig'}
-  if(rv.opened||rm.opened||dlg.open)return;bp.hide();d.showModal();
-}
-function undoMove(){
-  const a=st&&st.illegal,h=a&&hist[a.ply];$('ill').close();if(!a)return;
-  if(h){rem=h.rem.slice();moves=h.moves.slice();active=h.active;used=h.used}else{active=a.white?0:1;moves[active]=Math.max(0,moves[active]-1)}
-  running=false;st.illegal=null;send({t:'undo'});keep();render();botStep();
-}
-function reset(){
-  if(st)st={...st,moves:[],alts:[],analysis:{},result:null,warn:'',why:'',live:cfg.live};rem=cfg.t.map(s=>s*1000);moves=[0,0];active=null;running=false;over=false;used=0;
-  wake(false);keep();render();
-}
-// Stand merken, damit ein Neuladen der Seite die Partie nicht löscht
-function keep(){try{localStorage.setItem('chessclock-run',JSON.stringify({rem,moves,active,over,gid,at:Date.now()}))}catch(e){}}
-function beep(f=600,d=.04){
-  if(!cfg.sound)return;
-  try{
-    audio=audio||new AudioContext();audio.resume();
-    const o=audio.createOscillator(),g=audio.createGain();
-    o.frequency.value=f;g.gain.setValueAtTime(.15,audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);
-    o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+d);
-  }catch(e){}
-}
-const nosleep=document.createElement('video');nosleep.loop=true;nosleep.setAttribute('playsinline','');
-nosleep.src='data:video/mp4;base64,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';
-async function wake(on){
-  if(!navigator.wakeLock){try{on?nosleep.play().catch(()=>{}):nosleep.pause()}catch(e){}return}   // iPhone ohne HTTPS
-  try{
-    if(on&&!lock){lock=await navigator.wakeLock.request('screen');lock.onrelease=()=>lock=null}
-    else if(!on&&lock){await lock.release();lock=null}
-  }catch(e){}
-}
-function sync(){
-  if(!running)return;
-  const now=performance.now(),dt=now-last;last=now;
-  let take=dt;
-  if(cfg.mode==='delay')take=Math.max(0,used+dt-cfg.inc*1000)-Math.max(0,used-cfg.inc*1000);
-  used+=dt;rem[active]-=take;
-  if(rem[active]<=0){rem[active]=0;running=false;over=true;wake(false);beep(220,.8);send({t:'over',result:active?'1-0':'0-1'})}
-}
-function press(i){
-  if(over)return;
-  if($('ill').open)return;
-  sync();if(over)return render();
-  if(active!==null&&botTurn()){if(i===active&&bp.opened)return;return botStep(true)}
-  if(active===null){active=0;send({t:'begin'});if(botTurn()){beep();wake(true);keep()}else run()}             // Weiß zieht immer zuerst
-  else if(!running){run()}
-  else if(i===active){
-    hist[moves[0]+moves[1]+1]={rem:rem.slice(),moves:moves.slice(),active:i,used};   // für zurückgenommene Züge
-    if(cfg.mode==='fischer')rem[i]+=cfg.inc*1000;
-    if(cfg.mode==='bronstein')rem[i]+=Math.min(used,cfg.inc*1000);
-    moves[i]++;active=1-i;used=0;beep();send({t:'press',side:i,clk:Math.round(rem[i])});if(botTurn())running=false;keep();
-  }
-  render();
-}
-function run(){running=true;last=performance.now();wake(true);beep()}
-function toggle(){
-  if(over)return;
-  if(active!==null&&botTurn())return botStep(true);
-  if(running){sync();running=false;wake(false);keep()}
-  else{if(active===null){active=0;send({t:'begin'});if(botTurn()){wake(true);keep();return render()}}run()}
-  render();
-}
-function fmt(ms){
-  if(ms<20000&&ms>0)return (Math.floor(ms/100)/10).toFixed(1);
-  const s=Math.ceil(ms/1000),h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=String(s%60).padStart(2,'0');
-  return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`;
-}
-const ico=p=>`<svg viewBox="0 0 24 24">${p}</svg>`;
-let pauseShown,soundShown;
-function render(){
-  sides.forEach((el,i)=>{
-    const t=el.querySelector('.time'),v=fmt(rem[i]);
-    if(t.textContent!==v)t.textContent=v;
-    t.classList.toggle('long',v.length>5);
-    el.classList.toggle('active',active===i&&!over);
-    el.classList.toggle('low',rem[i]<20000&&cfg.t[i]>30&&rem[i]>0);
-    el.classList.toggle('flag',over&&rem[i]===0);
-    el.querySelector('.moves').textContent='Züge '+moves[i];
-    const pl=st&&st.players&&st.players[i],nm=(cfg.bot===i?'Bot':cfg.names[i]||(i?'Schwarz':'Weiß'))+(cfg.bot===i?' · '+cfg.elo:pl&&pl.elo&&pl.name===cfg.names[i]?' · '+pl.elo:'');const me=el.querySelector('.meta span');if(me.textContent!==nm)me.textContent=nm;
-  });
-  info();
-  if(pauseShown!==running)$('pause').innerHTML=ico((pauseShown=running)?'<path d="M9 5v14M15 5v14"/>':'<path d="M8 5l11 7-11 7z"/>');
-  if(soundShown!==cfg.sound)$('sound').innerHTML=ico('<path d="M4 9v6h4l5 4V5L8 9z"/>'+((soundShown=cfg.sound)?'<path d="M17 9a4 4 0 0 1 0 6"/>':'<path d="M17 10l4 4M21 10l-4 4"/>'));
-}
+      <!-- White's clock -->
+      <button id="s0" class="side bottom">
+        <span class="last"><span class="mv"></span><span class="mat"></span></span>
+        <span class="time"></span>
+        <span class="meta"><span>White</span><span class="moves"></span></span>
+      </button>
+    </main>
 
-let seen='';
-function info(){
-  const g=$('game'),s=peers>0&&st?(st.ready?'ok':'setup'):'off';if(g.dataset.s!==s)g.dataset.s=s;
-  const key=JSON.stringify([st&&st.rev,peers,over,running,active,moves,bp.opened]);if(key===seen)return;seen=key;
-  const A=st?annotate(st):null,show=st&&(st.live||st.result),N=A?A.moves.length:0;
-  sides.forEach((el,i)=>{let m=null;for(let k=N-1;k>=0&&!m;k--)if(A.moves[k].white===!i)m=A.moves[k];
-    const v=el.querySelector('.mv');v.textContent=m?DE(m.san)+(m.sure?'':' ?')+' ':'';
-    if(m&&show&&m.rate){const c=CLS[m.rate.k],x=document.createElement('small');x.textContent=c[0]+' '+c[1];if(!el.classList.contains('active'))x.style.color=c[2];v.append(x)}
-    const d=A?material(A.fens[N]).diff*(i?-1:1):0;el.querySelector('.mat').textContent=d>0?'+'+d:'';});
-  const e=A&&A.an[A.fens[N]];$('ev').hidden=!show||!e;if(show&&e)$('ev').firstChild.style.width=(e.mate===0?(N%2?100:0):WIN(e.cp,e.mate))+'%';
-  let t='';if(st){const u=A.moves.findIndex(m=>!m.sure);if(st.ready)skipped=false;
-    if(st.illegal&&cfg.guard)t='Illegaler Zug? Tippen zum Klären';else if(st.warn)t=st.warn;else if(u>=0)t='War Zug '+((u+2)>>1)+' wirklich '+DE(A.moves[u].san)+'? Tippen zum Prüfen';
-    else if(st.result&&N)t=(st.why?st.why+'. ':'')+'Analyse ansehen';else if(peers>0&&!st.ready)t='Kamera noch nicht ausgerichtet';}
-  if(botTurn()&&active!==null&&!bp.opened&&!(st&&(st.illegal||st.result)))t=st&&st.ready&&peers>0?(st.moves.length<moves[0]+moves[1]?'Erkenne deinen Zug …':st.bot&&st.bot.move&&st.bot.move.ply===moves[0]+moves[1]+1?'Bot-Zug ansehen':!st.moves.length||st.moves.at(-1).sure?'Bot denkt …':'Deinen Zug bestätigen'):'Für den Bot brauche ich die Kamera';
-  if(peers===-2)t='Nicht verbunden. Tippen, um den Code einzugeben';
-  $('msg').hidden=!t;$('msg').textContent=t;
-}
-function openGame(ply,fix){if(!st){st={moves:[],live:cfg.live,alts:[],analysis:{}}}if(running)toggle();rv.open(st,ply,fix)}
-$('game').onclick=()=>openGame();
-$('cam').onclick=()=>{if(running)toggle();rm.open()};
-$('games').onclick=()=>{dlg.close();send({t:'games'})};
-$('msg').onclick=()=>{if(peers===-2)return pair();if(!st)return;if(active!==null&&botTurn()&&!st.illegal&&!st.result&&!st.warn&&st.ready){botStep(true);return}if(st.illegal){if(!$('ill').open)$('ill').showModal();return}if(!st.warn&&!st.ready&&peers>0||st.slip){if(st.slip){st.warn='';st.slip=false;send({t:'ack'})}$('cam').onclick();return}const u=st.moves.findIndex(m=>!m.sure);if(st.warn){st.warn='';seen='';send({t:'ack'});return}u>=0?openGame(u+1,true):openGame()};
+    <!-- Settings. Ids ending in 0 belong to White, those ending in 1 to Black -->
+    <dialog id="dlg">
+      <form id="form">
+        <h2>Opponent</h2>
+        <div class="row" style="grid-template-columns: 1fr; margin-bottom: 10px">
+          <select id="foe" aria-label="Opponent">
+            <option value="">Two players</option>
+            <option value="1">Bot, you play White</option>
+            <option value="0">Bot, you play Black</option>
+          </select>
+        </div>
+        <div id="elorow" hidden>
+          <label for="elo">Bot strength: <b id="elov"></b> Elo</label>
+          <input id="elo" type="range" min="400" max="2800" step="50" />
+        </div>
 
-// pointerdown reagiert schneller als click
-sides.forEach((el,i)=>{
-  el.addEventListener('pointerdown',e=>{e.preventDefault();press(i)});
-  el.addEventListener('click',e=>{if(e.detail===0)press(i)});
-});
-$('ill-u').onclick=undoMove;
-$('ill-l').onclick=()=>{const a=st.illegal;$('ill').close();if(!a)return;if(a.kind==='bot'){send({t:'botok'});st.illegal=null;if(!running)toggle();return}send({t:'legal'});st.illegal=null;openGame(a.ply,true)};
-$('ill').addEventListener('cancel',e=>e.preventDefault());
-$('pause').onclick=toggle;
-const fresh=()=>{bp.reset();reset();send({t:'new',cfg:setupMsg()})};
-$('reset').onclick=()=>{sync();if(running)toggle();else fresh()};   // läuft die Partie: erst pausieren
-$('sound').onclick=()=>{cfg.sound=!cfg.sound;save();render()};
-$('full').onclick=()=>{try{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();p&&p.catch(()=>{})}catch(e){}};
+        <h2>Names for the Elo ratings</h2>
+        <div class="row" style="grid-template-columns: 1fr 1fr">
+          <input id="n0" type="text" maxlength="20" autocomplete="off" aria-label="White's name" />
+          <input id="n1" type="text" maxlength="20" autocomplete="off" aria-label="Black's name" />
+        </div>
 
-const fill=()=>{
-  cfg.t.forEach((s,i)=>{$('h'+i).value=Math.floor(s/3600);$('m'+i).value=Math.floor(s/60)%60;$('c'+i).value=s%60});
-  $('inc').value=cfg.inc;$('mode').value=cfg.mode;$('live').value=cfg.live?'1':'0';$('guard').value=cfg.guard?'1':'0';$('foe').value=cfg.bot===null?'':String(cfg.bot);$('elo').value=cfg.elo;[0,1].forEach(i=>{$('n'+i).value=cfg.names[i];$('cc'+i).value=(cfg.cc=cfg.cc||['',''])[i]||'';$('cco'+i).textContent=''});foe();
-};
-if(!document.documentElement.requestFullscreen)$('full').style.display='none';   // iPhone
-$('settings').onclick=()=>{if(running)toggle();fill();dlg.showModal()};
-const foe=()=>{const v=$('foe').value;$('elorow').hidden=v==='';$('elov').textContent=$('elo').value;[0,1].forEach(i=>{const b=v===String(i);$('n'+i).disabled=b;$('n'+i).placeholder=b?'Bot':i?'Schwarz':'Weiß';$('ccb'+i).parentElement.hidden=b;if(b)$('cco'+i).textContent=''})};
-/* chess.com-Wertung holen: beste passende wird gleich übernommen, die anderen kann man antippen */
-let ccWait=[0,0],ccPick=[null,null];
-[0,1].forEach(i=>{const go=()=>{const u=$('cc'+i).value.trim().replace(/^@/,'');if(!u)return;const o=$('cco'+i);o.className='ccout';
-    if(peers<1){o.className='ccout bad';o.textContent='Dafür muss das Kamera-Handy verbunden sein.';return}
-    o.textContent='Frage chess.com …';send({t:'cc',side:i,user:u});clearTimeout(ccWait[i]);ccWait[i]=setTimeout(()=>{o.className='ccout bad';o.textContent='Keine Antwort. Hat das Kamera-Handy Internet?'},22000)};
-  $('ccb'+i).onclick=go;$('cc'+i).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();go()}})});
-function ccShow(m){const i=m.side===1?1:0,o=$('cco'+i);clearTimeout(ccWait[i]);if($('cc'+i).value.trim().replace(/^@/,'').toLowerCase()!==String(m.user).toLowerCase())return;
-  if(m.err){o.className='ccout bad';o.textContent=m.err;return}
-  if(!$('n'+i).value.trim())$('n'+i).value=m.user.slice(0,20);cfg.cc[i]=m.user;save();
-  const pick=x=>{const n=$('n'+i).value.trim()||m.user.slice(0,20);ccPick[i]={t:'ccset',name:n,user:m.user,kind:x.kind,elo:x.elo};send(ccPick[i]);o.className='ccout';o.textContent=n+' startet mit '+x.elo+' ('+x.kind+').';
-    if(m.list.length>1){const d=document.createElement('div');for(const y of m.list){const b=document.createElement('button');b.type='button';b.textContent=y.kind+' '+y.elo;b.setAttribute('aria-pressed',y===x);b.onclick=()=>pick(y);d.append(b)}o.append(d)}};
-  pick(m.list[0])}
+        <h2>Use Elo from chess.com</h2>
+        <div class="ccrow">
+          <input
+            id="cc0"
+            type="text"
+            maxlength="30"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="White's username"
+            aria-label="White's chess.com username"
+          />
+          <button id="ccb0" type="button">Get</button>
+        </div>
+        <div id="cco0" class="ccout" aria-live="polite"></div>
+        <div class="ccrow">
+          <input
+            id="cc1"
+            type="text"
+            maxlength="30"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="Black's username"
+            aria-label="Black's chess.com username"
+          />
+          <button id="ccb1" type="button">Get</button>
+        </div>
+        <div id="cco1" class="ccout" aria-live="polite"></div>
 
-$('foe').onchange=$('elo').oninput=foe;
-$('cancel').onclick=()=>{ccPick=[null,null];dlg.close()};
-function apply(){cfg.live=$('live').value==='1';cfg.guard=$('guard').value==='1';cfg.bot=$('foe').value===''?null:+$('foe').value;cfg.elo=+$('elo').value;cfg.names=[0,1].map(i=>$('n'+i).value.trim());ccPick.forEach((p,i)=>{if(p&&cfg.names[i]&&cfg.names[i]!==p.name&&cfg.bot!==i)send({...p,name:cfg.names[i],old:p.name})});ccPick=[null,null];save();dlg.close();fresh()}
-[[1,0],[2,1],[3,0],[3,2],[5,0],[5,3],[10,0],[15,10],[30,0]].forEach(([m,i])=>{
-  const b=document.createElement('button');b.type='button';b.textContent=`${m} + ${i}`;
-  b.onclick=()=>{cfg.t=[m*60,m*60];cfg.inc=i;cfg.mode='fischer';apply()};
-  $('presets').append(b);
-});
-$('form').onsubmit=e=>{
-  e.preventDefault();
-  const n=(id,max)=>Math.min(max,Math.max(0,parseInt($(id).value)||0));
-  cfg.t=[0,1].map(i=>n('h'+i,9)*3600+n('m'+i,59)*60+n('c'+i,59)||1);
-  cfg.inc=n('inc',180);cfg.mode=$('mode').value;apply();
-};
-addEventListener('keydown',e=>{
-  if(dlg.open||rv.opened||rm.opened||$('ill').open||$('pair').open||bp.opened||e.repeat)return;
-  if(e.code==='Space'){e.preventDefault();if(running)press(active);else toggle()}
-  if(e.code==='KeyP')toggle();
-  if(e.code==='KeyR')fresh();
-});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running)wake(true)});
+        <!-- Preset buttons are added by clock.js -->
+        <h2>Quick start (min + sec)</h2>
+        <div id="presets"></div>
 
-let old=null;try{old=JSON.parse(localStorage.getItem('chessclock-run'))}catch(e){}
-reset();
-if(old&&old.active!=null&&!old.over&&Date.now()-old.at<3*3600e3){rem=old.rem;moves=old.moves;active=old.active;gid=old.gid||0;keep()}
-else send({t:'init',cfg:setupMsg()});
-addEventListener('pagehide',()=>{sync();if(running)keep()});
-function tick(){sync();render();requestAnimationFrame(tick)}
-tick();
-</script>
-</body>
+        <h2>Custom time</h2>
+        <div class="grid">
+          <span></span>
+          <small>Hr</small>
+          <small>Min</small>
+          <small>Sec</small>
+
+          <span>White</span>
+          <input id="h0" type="number" min="0" max="9" inputmode="numeric" aria-label="White hours" />
+          <input id="m0" type="number" min="0" max="59" inputmode="numeric" aria-label="White minutes" />
+          <input id="c0" type="number" min="0" max="59" inputmode="numeric" aria-label="White seconds" />
+
+          <span>Black</span>
+          <input id="h1" type="number" min="0" max="9" inputmode="numeric" aria-label="Black hours" />
+          <input id="m1" type="number" min="0" max="59" inputmode="numeric" aria-label="Black minutes" />
+          <input id="c1" type="number" min="0" max="59" inputmode="numeric" aria-label="Black seconds" />
+        </div>
+
+        <h2>Bonus per move (seconds)</h2>
+        <div class="row">
+          <select id="mode" aria-label="Bonus type">
+            <option value="fischer">Fischer (increment)</option>
+            <option value="bronstein">Bronstein</option>
+            <option value="delay">Delay</option>
+          </select>
+          <input id="inc" type="number" min="0" max="180" inputmode="numeric" aria-label="Bonus in seconds" />
+        </div>
+
+        <h2>Stockfish evaluation</h2>
+        <div class="row" style="grid-template-columns: 1fr">
+          <select id="live" aria-label="Evaluation">
+            <option value="0">Show only after the game</option>
+            <option value="1">Show live after every move</option>
+          </select>
+        </div>
+
+        <h2>Rule check</h2>
+        <div class="row" style="grid-template-columns: 1fr">
+          <select id="guard" aria-label="Rule check">
+            <option value="1">Stop the clock on illegal moves</option>
+            <option value="0">Off</option>
+          </select>
+        </div>
+
+        <div class="actions" style="margin-bottom: 8px">
+          <button id="games" type="button">Past games</button>
+        </div>
+        <div class="actions">
+          <button id="cancel" type="button">Cancel</button>
+          <button class="primary">Apply</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Pairing by code, shown when the page was opened without a valid key -->
+    <dialog id="pair">
+      <form id="pform">
+        <h3>Connect the camera phone</h3>
+        <p>Scan the QR code in the app, or type in the six-digit code shown below it.</p>
+        <input
+          id="pc"
+          type="text"
+          maxlength="7"
+          inputmode="numeric"
+          autocomplete="off"
+          aria-label="Six-digit code"
+        />
+        <p id="pe" aria-live="polite"></p>
+        <div class="actions">
+          <button id="px" type="button">Without camera</button>
+          <button class="primary">Connect</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Illegal move: title, move, reason and buttons are filled in by clock.js -->
+    <dialog id="ill">
+      <h3 id="ill-t"></h3>
+      <b id="ill-m"></b>
+      <p id="ill-w"></p>
+      <div class="actions">
+        <button id="ill-u" class="primary">Move taken back</button>
+        <button id="ill-l">Move was legal</button>
+      </div>
+    </dialog>
+
+    <!-- Order matters: later scripts use the globals of earlier ones -->
+    <script src="chess.js"></script>
+    <script src="vision.js"></script>
+    <script src="link.js"></script>
+    <script src="remote.js"></script>
+    <script src="review.js"></script>
+    <script src="bot.js"></script>
+    <script src="clock.js"></script>
+  </body>
 </html>
