@@ -734,26 +734,25 @@ function playerLabel(side) {
 }
 
 const svgIcon = (content) => `<svg viewBox="0 0 24 24">${content}</svg>`;
+const setText = (el, text) => {
+  if (el.textContent !== text) {
+    el.textContent = text;
+  }
+};
 let pauseIcon; // value of `running` that the pause button shows
 let soundIcon; // value of `cfg.sound` that the sound button shows
-/* Runs on every animation frame, so it only touches the page where something has changed */
+/* Runs many times per second, so it only touches the page where something has changed */
 function render() {
   sideButtons.forEach((el, side) => {
     const time = el.querySelector('.time');
     const timeText = formatTime(rem[side]);
-    if (time.textContent !== timeText) {
-      time.textContent = timeText;
-    }
+    setText(time, timeText);
     time.classList.toggle('long', timeText.length > 5);
     el.classList.toggle('active', active === side && !over);
     el.classList.toggle('low', rem[side] < 20000 && cfg.t[side] > 30 && rem[side] > 0);
     el.classList.toggle('flag', over && rem[side] === 0);
-    el.querySelector('.moves').textContent = 'Moves ' + moves[side];
-    const label = el.querySelector('.meta span');
-    const labelText = playerLabel(side);
-    if (label.textContent !== labelText) {
-      label.textContent = labelText;
-    }
+    setText(el.querySelector('.moves'), 'Moves ' + moves[side]);
+    setText(el.querySelector('.meta span'), playerLabel(side));
   });
   updateInfo();
   if (pauseIcon !== running) {
@@ -1236,9 +1235,15 @@ addEventListener('pagehide', () => {
   }
 });
 
+/* Keeps the display up to date. Below 20 seconds it shows tenths, which needs every animation frame. Otherwise
+   it is enough to come back when the next second is over, or after 100 ms. This saves the battery. */
 function tick() {
   updateTime();
   render();
-  requestAnimationFrame(tick);
+  if (running && rem[active] < 20000) {
+    requestAnimationFrame(tick);
+  } else {
+    setTimeout(() => requestAnimationFrame(tick), running ? Math.min(100, rem[active] % 1000) : 100);
+  }
 }
 tick();
