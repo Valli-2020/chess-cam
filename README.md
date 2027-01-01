@@ -233,14 +233,9 @@ bash app/test/all.sh          # everything, about 10 minutes
 ### Publishing a release
 
 1. Raise `versionCode` and `versionName` in `app/AndroidManifest.xml` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag that matches the version:
+2. Commit and push to `main`.
 
-   ```bash
-   git tag v5.1
-   git push origin main v5.1
-   ```
-
-3. The [release workflow](.github/workflows/release.yml) builds, signs and publishes the APK. Installed apps offer the update on their next start.
+The [release workflow](.github/workflows/release.yml) notices that this version is not published yet. It builds and signs the APK, creates the tag and publishes the release. **Installed apps offer the update on their next start, so raise the version only when everything is tested.** Pushes without a new version publish nothing.
 
 The workflow needs the signing key as two repository secrets, which you set once:
 
