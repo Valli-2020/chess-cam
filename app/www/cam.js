@@ -404,14 +404,18 @@ function motionBetween(before, after, roi) {
 
 let sampling = false; // true while sampleFrame() waits for an image
 let sampleTicks = 0;
+let imageWaiters = 0; // how many calls of freshImage() are waiting
 
-/* Does anything need the next image? Nobody looks for the board without a second device, and between two games
-   every third image is enough. */
+/* Does anything need the next image? Nobody looks for the board without a second device, the processor is busy
+   enough while the board is being searched or calibrated, and between two games every third image will do. */
 function imageNeeded() {
   if (!W || v.readyState < 2 || mode === 'start' || mode === 'err') {
     return false;
   }
-  if (mode === 'align' && peers < 1) {
+  if (imageWaiters) {
+    return true;
+  }
+  if ((mode === 'align' && peers < 1) || mode === 'busy' || searching) {
     return false;
   }
   return mode !== 'run' || (game.on && !game.result) || sampleTicks % 3 === 0;
@@ -508,12 +512,14 @@ function stillImage() {
 /* Waits up to about two seconds for an image that is newer than this call and has no motion. */
 async function freshImage() {
   clearRing();
+  imageWaiters++;
   for (const start = performance.now(); performance.now() - start < 1800; ) {
     await sleep(40);
     if (ring.length > 1 && ring[ring.length - 1].motion < 0.02) {
       break;
     }
   }
+  imageWaiters--;
   return stillImage();
 }
 
@@ -1237,6 +1243,7 @@ const messageHandlers = {
     touch();
     push();
     return enqueueTask(async () => {
+      startEngine();
       await queueDone();
       await callVision({ t: 'accept', empty: alignment.empty });
       logSetup();
@@ -2082,14 +2089,29 @@ function revertRatings() {
 
 /* ---------- Stockfish: analysis and bot ---------- */
 
-const sf = new Worker('stockfish-19-lite-single.js'); // talks the UCI protocol, one line per message
+let sf = null; // worker with Stockfish, talks the UCI protocol, one line per message. See startEngine()
 let archivedGame = null; // past game whose missing analysis is being completed
 let sfReady = false;
 let job = null; // what Stockfish is computing: { fen, game, archived } or { bot, fen, game, elo, started }
 let lastScore = null; // latest score of the job from the view of the side to move: { cp } or { mate }
 let botLines = []; // candidate moves for the bot, best first: { uci, v: score in centipawns }
 
-sf.onmessage = (e) => {
+/* Starts Stockfish if it is not running yet. Loading it takes a lot of computing time, so this waits until the
+   camera is aligned or there is something to analyze. */
+function startEngine() {
+  if (sf) {
+    return;
+  }
+  sf = new Worker('stockfish-19-lite-single.js');
+  sf.onmessage = onEngineMessage;
+  sf.onerror = () => {
+    game.warn = 'Stockfish does not start';
+    push();
+  };
+  sf.postMessage('uci');
+}
+
+function onEngineMessage(e) {
   const text = String(e.data);
   if (text === 'uciok') {
     sf.postMessage('setoption name Hash value 32');
@@ -2125,12 +2147,7 @@ sf.onmessage = (e) => {
     lastScore = null;
     finishJob(done, text.split(' ')[1], finalScore);
   }
-};
-sf.onerror = () => {
-  game.warn = 'Stockfish does not start';
-  push();
-};
-sf.postMessage('uci');
+}
 
 /* Uses the result of a job and starts the next one. `best` is the best move in UCI notation. */
 function finishJob(done, best, score) {
@@ -2256,20 +2273,30 @@ function botPlay(done, best) {
   push();
 }
 
-/* Positions of a game that have no analysis yet, in the order of the game */
-function missingPositions(moves, analysis) {
-  const chess = new Chess();
-  const fens = [chess.fen()];
-  for (const m of moves) {
-    try {
-      chess.move(m.san);
-    } catch (e) {
-      break;
+let replayed = { key: '', fens: [] }; // the last result of positionsOf()
+
+/* All positions of a game as FEN. Replaying a long game is slow and this is asked for after every analyzed
+   position, so the last result is kept. */
+function positionsOf(moves) {
+  const key = moves.map((m) => m.san).join(' ');
+  if (!replayed.fens.length || replayed.key !== key) {
+    const chess = new Chess();
+    const fens = [chess.fen()];
+    for (const m of moves) {
+      try {
+        chess.move(m.san);
+      } catch (e) {
+        break;
+      }
+      fens.push(chess.fen());
     }
-    fens.push(chess.fen());
+    replayed = { key, fens };
   }
-  return fens.filter((fen) => !analysis[fen]);
+  return replayed.fens;
 }
+
+/* Positions of a game that have no analysis yet, in the order of the game */
+const missingPositions = (moves, analysis) => positionsOf(moves).filter((fen) => !analysis[fen]);
 
 function startAnalysis(newJob) {
   job = newJob;
@@ -2284,6 +2311,7 @@ function startAnalysis(newJob) {
    the current game, then a past one. Returns false if there is nothing left to do. */
 function think() {
   if (!sfReady) {
+    startEngine();
     return true;
   }
   if (botNeeded()) {

@@ -8,10 +8,12 @@ flowchart LR
     activity["MainActivity<br>WebView + bridge window.App"]
     cam["cam.html<br>keeps the state of the game"]
     worker["vision-worker.js<br>finds the board, recognizes moves"]
+    frames["frame-worker.js<br>prepares the camera images"]
     engine["Stockfish (WebAssembly)"]
     server["Server.java<br>port 8088"]
     activity --> cam
     cam <--> worker
+    cam <--> frames
     cam <--> engine
     cam <--> server
   end
@@ -37,6 +39,7 @@ The camera has to run inside the app because browsers only allow camera access o
 | `app/www/vision.js` | Move recognition, see [detection.md](detection.md) |
 | `app/www/find.js` | Finds the board and snaps corners to it, extends `Vision` |
 | `app/www/vision-worker.js` | Runs `vision.js` in the background, keeps one section per camera position |
+| `app/www/frame-worker.js` | Scales, reads and smooths the camera images in the background |
 | `app/www/review.js`, `review.css` | Game view, list of past games, move ratings, PGN; used on both devices |
 | `app/www/remote.js`, `remote.css` | Live view, zoom, corners, brightness, focus |
 | `app/www/bot.js` | Card with board, arrow and step-by-step instructions for the bot's move |
@@ -101,6 +104,7 @@ The web view stores data per origin, and the port is part of it. If port 8088 is
 ## Stockfish
 
 - One worker does everything, in this order: bot move, running game, opened past game (`think()`).
+- It starts when the alignment is accepted or something has to be analyzed, not while the camera is starting. While a move is being recognized no new analysis begins.
 - Analysis: 900 ms per position, every position only once.
 - Bot from 1320 Elo: Stockfish's own `UCI_LimitStrength` and `UCI_Elo`. Below that `weakPick()` chooses among 14 candidates with noise added to their evaluation and an occasional random move.
 - For the bot's moves the recognition knows what to expect and compares the board with it.
