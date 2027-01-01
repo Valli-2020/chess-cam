@@ -267,6 +267,7 @@ flowchart LR
 |---|---|
 | `app/java` | Android app: web view, HTTP server, updater |
 | `app/www` | Web pages: camera, clock, recognition, analysis |
+| `app/wasm` | The slowest loops of the recognition in C, compiled to WebAssembly |
 | `app/test` | Tests and simulation |
 | `docs` | [Architecture](docs/architecture.md) and [move recognition](docs/detection.md) in detail |
 | `licenses` | [Third-party licenses](licenses/README.md) |

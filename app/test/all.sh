@@ -63,6 +63,8 @@ browser_test() {
   bash server.sh "$@" && timeout --foreground 400 python3 "$file"
 }
 
+run "Recognition: WebAssembly and JavaScript give the same results" node kernels.js
+
 if ! $QUICK; then
   run "Recognition: replay of a recorded game" recognition_test bash replay.sh
   run "Recognition: finding the board on photos" recognition_test node find-board.js

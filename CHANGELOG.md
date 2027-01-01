@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Aligning the camera is much faster: the board is found and the outlines appear in a fraction of the time. The most expensive calculations are now written in C and run as WebAssembly. They give exactly the same results as before.
+- Switching lenses takes less time, and the live view is back sooner afterwards.
+- The camera phone reacts more smoothly: pictures are prepared in the background, the camera runs with 1280×960 pixels instead of 1920×1440, and Stockfish starts only after the camera and waits while a move is being recognized.
+- Moves are recognized about twice as fast.
+- Live view: dragging corners and zooming is smoother, and the picture follows the brightness and focus sliders while they are moved.
+- The clock uses less battery, and the game view reacts faster in long games.
+- After a loss of the Wi-Fi connection the second device is back sooner.
+- Fixed: with a long list of past games (about 70 analyzed games and more) opening the list cut the connection from the camera phone to the clock until the app was restarted.
+
 ## 5.2 (2027-01-01)
 
 - An uncertain move is checked up to five times instead of twice. The clock shows the move already in the meantime.
