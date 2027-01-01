@@ -602,6 +602,7 @@ async function changeBrightness(value) {
   autoBrightness = value === null;
   clearTimeout(brightnessTimer);
   await constrain({ exposureCompensation: value ?? 0 });
+  clearTimeout(brightnessTimer); // the slider may have moved on in the meantime
   brightnessTimer = setTimeout(() => {
     if (mode === 'check' || mode === 'busy') {
       calibrate(auto === 'found');
@@ -1883,18 +1884,17 @@ async function saveLog(id) {
 
 /* ---------- Live view for the second device ---------- */
 
-let sendingFrame = false; // true while an image is being drawn and uploaded
+const LIVE_INTERVAL = 170; // ms between two images
 let gameOutline = null; // outline pixels of the current position
 let gameOutlineFen = -1; // position they belong to
 
 let sentOutline = null; // outline the worker for the live view has got
 
-// Uploads images as long as the second device asks for them, with the expected pieces outlined
-setInterval(async () => {
-  if (sendingFrame || !W || performance.now() - lastViewRequest > 4000 || v.readyState < 2) {
+/* Uploads an image if the second device asks for them, with the expected pieces outlined. */
+async function sendLiveImage() {
+  if (!W || performance.now() - lastViewRequest > 4000 || v.readyState < 2) {
     return;
   }
-  sendingFrame = true;
   try {
     const scale = 800 / Math.max(W, H);
     const w = Math.round(W * scale);
@@ -1924,8 +1924,16 @@ setInterval(async () => {
       headers: { 'X-View': [usedView.z, usedView.cx, usedView.cy].join() },
     });
   } catch (e) {}
-  sendingFrame = false;
-}, 170);
+}
+
+// If an image takes longer than the interval, the next one follows at once. A fixed timer would skip a turn.
+(async () => {
+  while (true) {
+    const started = performance.now();
+    await sendLiveImage();
+    await sleep(Math.max(20, started + LIVE_INTERVAL - performance.now()));
+  }
+})();
 
 /* ---------- Players and Elo ratings ----------
    store 'players': { <name>: { elo, games, cc: { user, kind, elo, at } } }, `cc` only with a rating taken
