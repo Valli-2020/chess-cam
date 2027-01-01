@@ -322,13 +322,9 @@ function videoPart(q) {
   ];
 }
 
-/* Draws the part of the camera image visible in view `q` into a canvas context, scaled to w×h pixels. */
-function drawFrame(ctx, w, h, q = view) {
-  ctx.drawImage(v, ...videoPart(q), 0, 0, w, h);
-}
-
-/* Returns a function that sends a request to a worker and resolves with its answer `field`. */
-function workerCalls(worker, field) {
+/* Returns a function that sends a request { ... } to a worker. It resolves with `ok` of the answer { id, ok } and
+   fails with { id, err }. */
+function workerCalls(worker) {
   const pending = {}; // open requests by id: [resolve, reject]
   let lastId = 0;
   worker.onmessage = ({ data }) => {
@@ -337,7 +333,7 @@ function workerCalls(worker, field) {
     if (data.err) {
       reject(new Error(data.err));
     } else {
-      resolve(data[field]);
+      resolve(data.ok);
     }
   };
   return (m, transfer = []) =>
@@ -348,16 +344,23 @@ function workerCalls(worker, field) {
     });
 }
 
-const frameWorker = new Worker('frame-worker.js');
-const callFrameWorker = workerCalls(frameWorker, 'img');
-frameWorker.onerror = (e) => {
-  errorText = 'The camera images cannot be read: ' + (e.message || '');
-  mode = 'err';
-  push();
-};
+/* Starts a worker that prepares camera images and returns the function to call it. */
+function startFrameWorker() {
+  const worker = new Worker('frame-worker.js');
+  worker.onerror = (e) => {
+    errorText = 'The camera images cannot be read: ' + (e.message || '');
+    mode = 'err';
+    push();
+  };
+  return workerCalls(worker);
+}
 
-/* Current camera image in view `q` with w×h pixels, ready for the recognition. */
-async function grabImage(w, h, q = view) {
+const prepareImage = startFrameWorker(); // for the recognition
+const prepareLiveImage = startFrameWorker(); // for the live view, so that neither has to wait for the other
+
+/* Has a worker prepare the current camera image in view `q` with w×h pixels. `call` is one of the functions above,
+   by default the result is an image for the recognition. `extra` is added to the request. */
+async function grabImage(w, h, q = view, call = prepareImage, extra = {}) {
   const [x, y, width, height] = videoPart(q);
   // A bitmap only starts at whole pixels, the worker cuts off the rest
   const x0 = Math.max(0, Math.floor(x));
@@ -365,7 +368,7 @@ async function grabImage(w, h, q = view) {
   const x1 = Math.min(v.videoWidth, Math.ceil(x + width));
   const y1 = Math.min(v.videoHeight, Math.ceil(y + height));
   const bitmap = await createImageBitmap(v, x0, y0, x1 - x0, y1 - y0);
-  return callFrameWorker({ bitmap, from: [x - x0, y - y0, width, height], w, h }, [bitmap]);
+  return call({ bitmap, from: [x - x0, y - y0, width, height], w, h, ...extra }, [bitmap]);
 }
 
 /* What Vision needs to know about a view: zoom, position of the optical axis in pixels, and whether it is an
@@ -533,7 +536,7 @@ visionWorker.onerror = (e) => {
 };
 
 /* Sends a request to vision-worker.js, `m.t` is the name of the handler there. */
-const callVision = workerCalls(visionWorker, 'ok');
+const callVision = workerCalls(visionWorker);
 
 /* Position the board should show right now. */
 const expectedFen = () => (game.on && !game.result ? game.fen : Vision.START);
@@ -1884,23 +1887,7 @@ let sendingFrame = false; // true while an image is being drawn and uploaded
 let gameOutline = null; // outline pixels of the current position
 let gameOutlineFen = -1; // position they belong to
 
-let liveCtx = null; // canvas for these images
-let outlineLayer = null; // the outlines as an image: { outline, canvas }, painting every pixel again is slow
-
-/* The pixels of `outline` as a canvas of w×h pixels, `scale` times as large as the analyzed images. */
-function outlineImage(outline, w, h, scale) {
-  const old = outlineLayer;
-  if (!old || old.outline !== outline || old.canvas.width !== w || old.canvas.height !== h) {
-    const canvas = makeCanvas(w, h);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#4dfaff';
-    for (const p of outline) {
-      ctx.fillRect((p % W) * scale, ((p / W) | 0) * scale, 1.7, 1.7);
-    }
-    outlineLayer = { outline, canvas };
-  }
-  return outlineLayer.canvas;
-}
+let sentOutline = null; // outline the worker for the live view has got
 
 // Uploads images as long as the second device asks for them, with the expected pieces outlined
 setInterval(async () => {
@@ -1912,14 +1899,7 @@ setInterval(async () => {
     const scale = 800 / Math.max(W, H);
     const w = Math.round(W * scale);
     const h = Math.round(H * scale);
-    if (!liveCtx || liveCtx.canvas.width !== w || liveCtx.canvas.height !== h) {
-      liveCtx = makeCanvas(w, h).getContext('2d');
-    }
-    const ctx = liveCtx;
-    const c = ctx.canvas;
-    ctx.clearRect(0, 0, w, h);
     const usedView = { ...view };
-    drawFrame(ctx, w, h, usedView);
     let outline = null;
     if (mode === 'check' && cand) {
       outline = cand.outline;
@@ -1932,10 +1912,12 @@ setInterval(async () => {
       }
       outline = gameOutline;
     }
-    if (outline) {
-      ctx.drawImage(outlineImage(outline, w, h, scale), 0, 0);
+    const extra = { quality: 0.72 };
+    if (outline !== sentOutline) {
+      extra.outline = outline && { pixels: outline, width: W };
     }
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.72));
+    const blob = await grabImage(w, h, usedView, prepareLiveImage, extra);
+    sentOutline = outline;
     await fetch('/api/frame?role=cam', {
       method: 'POST',
       body: blob,

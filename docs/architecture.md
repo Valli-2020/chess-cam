@@ -39,7 +39,7 @@ The camera has to run inside the app because browsers only allow camera access o
 | `app/www/vision.js` | Move recognition, see [detection.md](detection.md) |
 | `app/www/find.js` | Finds the board and snaps corners to it, extends `Vision` |
 | `app/www/vision-worker.js` | Runs `vision.js` in the background, keeps one section per camera position |
-| `app/www/frame-worker.js` | Scales, reads and smooths the camera images in the background |
+| `app/www/frame-worker.js` | Prepares the camera images in the background, for the recognition and for the live view |
 | `app/www/review.js`, `review.css` | Game view, list of past games, move ratings, PGN; used on both devices |
 | `app/www/remote.js`, `remote.css` | Live view, zoom, corners, brightness, focus |
 | `app/www/bot.js` | Card with board, arrow and step-by-step instructions for the bot's move |
