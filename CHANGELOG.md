@@ -9,6 +9,7 @@
 - Live view: dragging corners and zooming is smoother, and the picture follows the brightness and focus sliders while they are moved.
 - The clock uses less battery, and the game view reacts faster in long games.
 - After a loss of the Wi-Fi connection the second device is back sooner.
+- Fixed: if the phone was moved while the board was being found, the app could show outlines that do not fit. It now looks for the board again.
 - Fixed: with a long list of past games (about 70 analyzed games and more) opening the list cut the connection from the camera phone to the clock until the app was restarted.
 
 ## 5.2 (2027-01-01)

@@ -85,6 +85,7 @@ fi
 
 run "Browser: empty board" browser_test test_empty_board.py
 run "Browser: overexposed board" browser_test test_bright_board.py
+run "Browser: phone moved while the board is being found" browser_test test_moved_phone.py
 run "Browser: uncertain moves" browser_test test_uncertain_moves.py
 run "Browser: switching lenses" browser_test test_lens_switch.py
 run "Browser: illegal moves" browser_test test_illegal_moves.py

@@ -63,6 +63,7 @@ let auto = 'search'; // automatic board search: 'search' looking, 'found' has co
 let searchTries = 0; // failed searches in a row
 let userZoom = false; // true once the player zoomed, the search then leaves the view alone
 let section = 0; // index in SEARCH_SECTIONS that is searched next
+let misfits = 0; // how often the board was found but did not fit afterwards, see calibrate()
 let autoBrightness = true; // the app lowers the brightness by itself, false once the player used the slider
 let brightnessTimer = 0; // waits until the player is done with the slider
 let cand = null; // calibrated alignment the player has not accepted yet, see calibrate()
@@ -198,6 +199,8 @@ function restartSearch() {
   auto = 'search';
   searchTries = 0;
   section = 0;
+  misfits = 0;
+  clearRing(); // the phone may just have been moved, older images do not count
 }
 
 /* Starts looking for the board in the whole image. */
@@ -650,7 +653,7 @@ async function searchBoard() {
         corners = result.corners;
         zoomToBoard();
         auto = 'found';
-        await calibrate(true);
+        await calibrate(true, true);
       } else {
         if (errorText === BOARD_EMPTY) {
           showError('');
@@ -717,8 +720,9 @@ function zoomToBoard() {
 }
 
 /* Calibrates the recognition with the current corners and stores the result in `cand`. `isAuto` is true if
-   the corners come from the automatic search: a failure then just continues the search. */
-async function calibrate(isAuto) {
+   the corners come from the automatic search: a failure then just continues the search. `justFound` is true if
+   the search ended right before this call. */
+async function calibrate(isAuto, justFound) {
   const id = ++alignRun;
   mode = 'busy';
   errorText = '';
@@ -753,6 +757,14 @@ async function calibrate(isAuto) {
     timing.calibrate = Math.round(performance.now() - started);
     if (id !== alignRun) {
       return;
+    }
+    if (justFound && !r.info.ok && misfits < 2) {
+      // The search has just checked these corners, so the phone was probably moved in between: search again
+      misfits++;
+      if (!userZoom) {
+        setView({ z: 1, cx: 0.5, cy: 0.5 });
+      }
+      throw 0;
     }
     corners = r.corners.map((p) => toFull(p, W, H, usedView));
     cand = {
