@@ -26,6 +26,7 @@ const CLS = {
   blunder: ['??', 'Blunder', '#e5484d'],
 };
 
+const START_FEN = new Chess().fen();
 const RESULT_TEXT = { '1-0': 'White wins', '0-1': 'Black wins', '1/2-1/2': 'Draw' };
 const sideName = (side) => (side ? 'Black' : 'White');
 
@@ -128,6 +129,26 @@ function rateMove(before, after, uci, white) {
   return { k, loss, acc: Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669)) };
 }
 
+const playedMoves = new Map(); // results of playMove() by position and move
+/*
+ * Plays a move (SAN) in a position. Returns { fen: next position, uci: the move }, throws if it is illegal.
+ * The results are kept: the views replay the whole game after every message, and applying the rules of chess
+ * takes most of the time.
+ */
+function playMove(fen, san) {
+  const key = fen + ' ' + san;
+  let played = playedMoves.get(key);
+  if (!played) {
+    const { from, to, promotion, after } = new Chess(fen).move(san);
+    played = { fen: after, uci: from + to + (promotion || '') };
+    if (playedMoves.size > 2000) {
+      playedMoves.clear();
+    }
+    playedMoves.set(key, played);
+  }
+  return played;
+}
+
 /*
  * Derives everything the views need from the move list and the analysis of a game:
  *   moves  the moves with uci, white (played by White?) and rate (see rateMove) added
@@ -137,22 +158,18 @@ function rateMove(before, after, uci, white) {
  *   perf   performance rating [White, Black] in Elo, or null for fewer than 10 analyzed moves
  */
 function annotate(game) {
-  const chess = new Chess();
   const moves = [];
-  const fens = [chess.fen()];
+  const fens = [START_FEN];
   for (const move of game.moves) {
+    const fen = fens.at(-1);
     let played;
     try {
-      played = chess.move(move.san);
+      played = playMove(fen, move.san);
     } catch (e) {
       break;
     }
-    fens.push(chess.fen());
-    moves.push({
-      ...move,
-      uci: played.from + played.to + (played.promotion || ''),
-      white: played.color === 'w',
-    });
+    fens.push(played.fen);
+    moves.push({ ...move, uci: played.uci, white: fen.split(' ')[1] === 'w' });
   }
   const analysis = game.analysis || {};
   moves.forEach((move, i) => {
@@ -486,7 +503,7 @@ function Review(opts) {
     const move = data.moves[ply - 1];
     const color = move && showEval && move.rate ? CLS[move.rate.k][2] : '#c9a24b';
     const highlight = move ? [move.uci.slice(0, 2), move.uci.slice(2, 4)] : [];
-    find('.rv-board').innerHTML = boardHtml(fen, highlight, color + '88', false);
+    setHtml(find('.rv-board'), boardHtml(fen, highlight, color + '88', false));
     find('.rv-bar').hidden = !showEval;
     const evaluation = data.an[fen];
     if (showEval && evaluation) {
@@ -497,7 +514,7 @@ function Review(opts) {
   /* One line per side: captured pieces, material advantage and accuracy */
   function drawMaterial(data, showEval) {
     const { diff, captured } = material(data.fens[ply]);
-    find('.rv-mat').innerHTML = [0, 1]
+    const html = [0, 1]
       .map((side) => {
         const lead = side ? -diff : diff;
         const accuracy =
@@ -513,6 +530,7 @@ function Review(opts) {
           </span>`;
       })
       .join('');
+    setHtml(find('.rv-mat'), html);
   }
 
   /* Rating change and performance of both players. Names are inserted as text, never as HTML. */
@@ -598,7 +616,7 @@ function Review(opts) {
     if (note) {
       html += `<br><small>${note}</small>`;
     }
-    find('.rv-info').innerHTML = html;
+    setHtml(find('.rv-info'), html);
   }
 
   /* Winning chances over the whole game, in a 100 x 40 box, with a line at the current move */
@@ -624,11 +642,12 @@ function Review(opts) {
       const endX = points[points.length - 1][0];
       area = `<path fill="#e9e6df" d="M${startX} 40L${line}L${endX} 40z"/>`;
     }
-    graph.innerHTML = `
+    const html = `
       <rect width="100" height="40" fill="#2a2a2e"/>
       ${area}
       <path stroke="#77777c" stroke-width=".3" d="M0 20H100"/>
       <path stroke="#c9a24b" stroke-width=".7" d="M${(ply / count) * 100} 0V40"/>`;
+    setHtml(graph, html);
   }
 
   function drawMoveList(data, showEval) {
