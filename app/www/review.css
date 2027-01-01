@@ -230,7 +230,23 @@
   font-size: 11px;
 }
 
-/* Move correction: one button per legal move, the likely ones (.alt) highlighted */
+/* Buttons to correct or confirm a move */
+.rv-check {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+.rv-check button {
+  flex: 1;
+}
+.rv-check .yes,
+.rv-fix .yes {
+  background: #7cc47f;
+  color: #111;
+  font-weight: 600;
+}
+
+/* Move correction: one button per legal move, the likely ones (.alt) and the most likely (.yes) highlighted */
 .rv-fix {
   background: #19191b;
   border-radius: 14px;

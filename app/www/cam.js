@@ -824,11 +824,12 @@ function newGame(config) {
     names: setup.names,
     rating: null, // Elo changes of this game, see updateRatings()
     moves: [], // { san, sure, fixed, clk }
-    alts: [], // other candidates for a half-move, only kept for the last one
+    alts: [], // candidates for a half-move, best first: for the last one and for uncertain ones
     analysis: {}, // Stockfish result by position (FEN): { best, cp } or { best, mate }, white's view
     result: null, // '1-0', '0-1' or '1/2-1/2'
     why: '', // reason for the result
     warn: '', // warning on the clock
+    checking: 0, // half-move that is being checked again because it is uncertain
     on: false, // true once the recognition has the starting position
     fen: Vision.START,
   };
@@ -963,11 +964,24 @@ const enqueueTask = (task) =>
     push();
   }));
 
+let waiting = 0; // number of tasks that wait for the recognition, it does not check moves again then
+
 /* Waits until every press of the clock has been evaluated. */
 const queueDone = async () => {
+  waiting++;
   while (queue.length || working) {
     await sleep(60);
   }
+  waiting--;
+};
+
+/* Waits until the recognition has finished the current move. */
+const moveDone = async () => {
+  waiting++;
+  while (working) {
+    await sleep(50);
+  }
+  waiting--;
 };
 
 /* ---------- Messages from the second device ---------- */
@@ -1388,9 +1402,7 @@ const messageHandlers = {
       game.illegal = null;
     }
     return enqueueTask(async () => {
-      while (working) {
-        await sleep(50);
-      }
+      await moveDone();
       if (game.on) {
         applyResult(await callVision({ t: 'fix', ply: m.ply, san: m.san }));
       }
@@ -1400,9 +1412,7 @@ const messageHandlers = {
   /* Delete move `ply`, the clock was pressed without a move */
   drop(m) {
     return enqueueTask(async () => {
-      while (working) {
-        await sleep(50);
-      }
+      await moveDone();
       if (!game.on) {
         return;
       }
@@ -1507,7 +1517,10 @@ function median3(a, b, c) {
 const threeDigits = (n) => String(n).padStart(3, '0');
 const lastMove = (r) => r.moves[r.moves.length - 1] || {};
 
-/* Logs what the recognition said about half-move `ply`. `look` is 1 or 2, `frame` comes from pickImage(),
+const MAX_LOOKS = 5; // how often an uncertain move is checked
+const LOOK_PAUSE = 400; // ms between these checks, so that hands and shadows can leave the board
+
+/* Logs what the recognition said about half-move `ply`. `look` counts from 1, `frame` comes from pickImage(),
    `ms` is the computing time. */
 function logMove(ply, look, frame, r, ms, imageName) {
   const m = lastMove(r);
@@ -1550,6 +1563,67 @@ function confirmedOddity(first, second) {
   return null;
 }
 
+/* Checks half-move `ply` again with new images, until the recognition is sure, the next press comes or
+   MAX_LOOKS is reached. `r` and `img` are result and image of the first look, `want` is the move the bot
+   asked for. The first usable image decides about an alarm, the later ones only about the move.
+   Returns the best { r, img }, which is also what the recognition goes on with. */
+async function lookAgain(g, press, ply, r, img, want) {
+  const firstImage = img;
+  const firstOdd = r.odd;
+  let quality = resultQuality(r);
+  let current = img; // the image the recognition has got for this half-move
+  let checked = false; // a usable image has been compared with the first one
+  r.odd = null;
+  for (let look = 2; look <= MAX_LOOKS && !queue[1]; look++) {
+    if (look > 2) {
+      if ((checked && lastMove(r).sure) || r.odd || waiting) {
+        break;
+      }
+      if (!want) {
+        // Show the move already, the players can confirm or correct it in the meantime
+        g.checking = ply;
+        applyResult(r, g);
+      }
+      await sleep(LOOK_PAUSE);
+    }
+    const frame = await pickImage(press, performance.now() - 150, 1200);
+    if (g !== game) {
+      return { r, img };
+    }
+    if (!frame || queue[1]) {
+      continue;
+    }
+    // Something moved since the first look: a hand, or the opponent is already playing
+    const changed = changedArea(firstImage, frame.img);
+    if (changed > 0.6) {
+      log('look discarded', { ply, look, c: +changed.toFixed(2) });
+      continue;
+    }
+    const started = performance.now();
+    const next = await callVision({ t: 'push', img: frame.img, again: true, expect: want });
+    const name = threeDigits(ply) + ' bcde'[look - 1] + '.jpg';
+    logMove(ply, look, frame, next, Math.round(performance.now() - started), name);
+    logImage(name, frame.img);
+    current = frame.img;
+    const odd = checked ? null : confirmedOddity(firstOdd, next.odd);
+    checked = true;
+    const nextQuality = resultQuality(next);
+    if (nextQuality >= quality) {
+      quality = nextQuality;
+      r = next;
+      img = frame.img;
+    }
+    r.odd = odd;
+  }
+  g.checking = 0;
+  if (current !== img) {
+    const { odd } = r;
+    r = await callVision({ t: 'push', img, again: true, expect: want });
+    r.odd = odd;
+  }
+  return { r, img };
+}
+
 /* Evaluates the presses of the clock one after the other. An alarm (game.illegal) empties the queue and
    stops the recognition until the players resolved it. */
 async function processQueue() {
@@ -1583,38 +1657,17 @@ async function processQueue() {
       logMove(ply, 1, frame, r, Math.round(performance.now() - started), name + '.jpg');
       logImage(name + '.jpg', frame.img);
 
-      // Unsure or against the rules: look a second time, with new images
+      // Unsure or against the rules: look again, with new images
       if (
         (!lastMove(r).sure ||
           (r.odd && r.odd.kind) ||
           (want && (lastMove(r).san !== want || lastMove(r).own <= 1.8))) &&
         !queue[1]
       ) {
-        const firstQuality = resultQuality(r);
-        const firstOdd = r.odd;
-        r.odd = null;
-        const frame2 = await pickImage(press, performance.now() - 150, 1200);
+        plyClocks[ply] = press.clk;
+        ({ r, img } = await lookAgain(g, press, ply, r, img, want));
         if (g !== game) {
           break;
-        }
-        // Something moved between the looks, probably the opponent is already playing
-        const nextStarted = frame2 && changedArea(frame.img, frame2.img) > 0.6;
-        if (nextStarted) {
-          log('second look discarded', { ply, c: +changedArea(frame.img, frame2.img).toFixed(2) });
-          r.odd = null;
-        }
-        if (frame2 && !nextStarted && !queue[1]) {
-          started = performance.now();
-          const r2 = await callVision({ t: 'push', img: frame2.img, again: true, expect: want });
-          logMove(ply, 2, frame2, r2, Math.round(performance.now() - started), name + 'b.jpg');
-          logImage(name + 'b.jpg', frame2.img);
-          if (resultQuality(r2) >= firstQuality) {
-            r = r2;
-            img = frame2.img;
-          } else {
-            r = await callVision({ t: 'push', img: frame.img, again: true, expect: want });
-          }
-          r.odd = confirmedOddity(firstOdd, r2.odd);
         }
       } else if (queue[1]) {
         r.odd = null;
@@ -1670,6 +1723,7 @@ async function processQueue() {
     console.error(e);
     log('error', { m: String(e.stack || e) });
     game.warn = 'Recognition error: ' + e.message;
+    game.checking = 0;
     queue = [];
     push();
   }
@@ -1683,6 +1737,7 @@ function applyResult(r, g = game) {
   if (g !== game) {
     return;
   }
+  const before = g.moves;
   g.moves = r.moves.map((m, i) => ({
     san: m.san,
     sure: m.sure,
@@ -1690,7 +1745,11 @@ function applyResult(r, g = game) {
     clk: plyClocks[i + 1] ?? null,
   }));
   g.fen = r.fen;
-  g.alts = [];
+  // Keep the candidates of earlier moves that are still uncertain
+  g.alts = g.alts.map((alts, i) => {
+    const move = g.moves[i - 1];
+    return move && !move.sure && before[i - 1] && before[i - 1].san === move.san ? alts : null;
+  });
   if (r.alts && r.alts.length) {
     g.alts[g.moves.length] = r.alts;
   }

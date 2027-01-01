@@ -117,7 +117,7 @@ The bot's clock only counts its thinking time, not the time you need to move its
 
 ### Correct a wrong move
 
-Uncertain moves are marked as "unsure" in the move list. Select the move, tap "Fix move" and choose the right one. ChessCam works out the following moves again.
+If a move is uncertain, ChessCam checks it again with up to four new pictures. If it stays uncertain, the clock asks "Was move 5 really Nf3?" and the move list marks it as "unsure". Tap the green button "That's right" next to the question if the move is correct, the clock keeps running. Otherwise tap the question and choose the right move: the most likely move is green, other likely ones are white. ChessCam works out the following moves again.
 
 ### An illegal move
 
@@ -259,7 +259,7 @@ flowchart LR
   C --> D[Rate all legal moves]
   D --> E{Clear winner?}
   E -- yes --> F[Move recorded]
-  E -- no --> G[Second look] --> F
+  E -- no --> G[Look again] --> F
   E -- illegal move fits better --> H[Clock stops]
 ```
 

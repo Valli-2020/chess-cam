@@ -256,6 +256,10 @@ function botStep(force) {
     return;
   }
   const yourMove = st.moves[st.moves.length - 1];
+  if (st.checking) {
+    bp.hide(); // the camera is still checking the move, maybe there is no need to ask
+    return;
+  }
   if (st.moves.length === count && yourMove && !yourMove.sure) {
     askAboutMove(count, force);
     return;
@@ -785,8 +789,12 @@ function updateInfo() {
     skipped = false;
   }
   const notice = noticeText(game);
-  $('msg').hidden = !notice;
+  $('notice').hidden = $('msg').hidden = !notice;
   $('msg').textContent = notice;
+  const ply = questionedMove();
+  $('yes').hidden = !ply;
+  $('yes').dataset.ply = ply;
+  $('yes').dataset.san = ply ? st.moves[ply - 1].san : '';
 }
 
 /* Last move of a side with its rating, and the lead in material if this side is ahead */
@@ -820,12 +828,23 @@ function showEvaluation(game, visible) {
   }
 }
 
+const showsBotNotice = () => botTurn() && active !== null && !bp.opened && !(st && (st.illegal || st.result));
+
+/* Number of the half-move that the notice bar asks about: the one that is being checked, otherwise the first
+   uncertain one. 0 if there is none, or if the bar has something more important to say. */
+function questionedMove() {
+  if (peers === -2 || !st || showsBotNotice() || (st.illegal && cfg.guard) || st.warn) {
+    return 0;
+  }
+  return st.moves[st.checking - 1] ? st.checking : st.moves.findIndex((move) => !move.sure) + 1;
+}
+
 /* Text of the yellow notice bar, empty to hide it. Tapping the bar is handled below. */
 function noticeText(game) {
   if (peers === -2) {
     return 'Not connected. Tap to enter the code';
   }
-  if (botTurn() && active !== null && !bp.opened && !(st && (st.illegal || st.result))) {
+  if (showsBotNotice()) {
     return botNoticeText();
   }
   if (!st) {
@@ -837,9 +856,12 @@ function noticeText(game) {
   if (st.warn) {
     return st.warn;
   }
-  const unsure = game.moves.findIndex((move) => !move.sure);
-  if (unsure >= 0) {
-    return `Was move ${(unsure + 2) >> 1} really ${game.moves[unsure].san}? Tap to check`;
+  const ply = questionedMove();
+  if (ply) {
+    const { san } = st.moves[ply - 1];
+    return st.checking === ply
+      ? `Checking ${san} again…`
+      : `Was move ${(ply + 1) >> 1} really ${san}? Tap to fix`;
   }
   if (st.result && game.moves.length) {
     return (st.why ? st.why + '. ' : '') + 'View analysis';
@@ -855,7 +877,7 @@ function botNoticeText() {
   if (!(st && st.ready && peers > 0)) {
     return 'The bot needs the camera';
   }
-  if (st.moves.length < count) {
+  if (st.moves.length < count || st.checking) {
     return 'Recognizing your move…';
   }
   if (st.bot && st.bot.move && st.bot.move.ply === count + 1) {
@@ -898,12 +920,19 @@ $('msg').onclick = () => {
     send({ t: 'ack' });
     return;
   }
-  const unsure = st.moves.findIndex((move) => !move.sure);
-  if (unsure >= 0) {
-    openGame(unsure + 1, true);
+  const ply = questionedMove();
+  if (ply) {
+    openGame(ply, true);
   } else {
     openGame();
   }
+};
+
+/* Confirms the move the notice bar asks about, without stopping the clock */
+$('yes').onclick = () => {
+  const { ply, san } = $('yes').dataset;
+  $('yes').hidden = true;
+  send({ t: 'fix', ply: +ply, san });
 };
 
 /* ---------- Clock buttons and toolbar ---------- */

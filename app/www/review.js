@@ -451,12 +451,15 @@ function Review(opts) {
         <button data-a="next">▶</button>
         <button data-a="last">⏭</button>
       </div>
+      <div class="rv-check">
+        <button data-a="fix">Fix move</button>
+        <button class="yes">✓ That’s right</button>
+      </div>
       <div class="rv-fix"></div>
       <div class="rv-list"></div>
       <div class="rv-acts">
         <button data-a="copy"></button>
         <button data-a="file">Save PGN</button>
-        <button data-a="fix">Fix move</button>
       </div>
       <div class="rv-end"></div>
       <div class="rv-end rv-log"></div>
@@ -647,22 +650,30 @@ function Review(opts) {
 
   /*
    * Buttons with all legal moves of the position before the current move, to correct a move that was
-   * recognized wrong. The candidates of the camera (game.alts) come first.
+   * recognized wrong. The candidates of the camera (game.alts) come first, the most likely one in green.
+   * An uncertain move can also be confirmed without opening the list.
    */
   function drawCorrection(data) {
     const move = data.moves[ply - 1];
     const editable = !game.archived && !!move;
-    find('[data-a=fix]').hidden = !editable;
+    find('.rv-check').hidden = !editable;
+    const confirm = find('.rv-check .yes');
+    confirm.hidden = !editable || move.sure;
+    confirm.dataset.f = editable ? move.san : '';
     find('.rv-fix').hidden = !fixing || !editable;
     if (!fixing || !editable) {
       return;
     }
     const legalMoves = new Chess(data.fens[ply - 1]).moves();
-    const likely = ((game.alts && game.alts[ply]) || []).filter((san) => legalMoves.includes(san));
+    const candidates = (game.alts && game.alts[ply]) || [move.san];
+    const likely = candidates.filter((san) => legalMoves.includes(san));
     const others = legalMoves.filter((san) => !likely.includes(san)).sort();
     const buttons = likely
       .concat(others)
-      .map((san, i) => `<button data-f="${san}" class="${i < likely.length ? 'alt' : ''}">${san}</button>`)
+      .map(
+        (san, i) =>
+          `<button data-f="${san}" class="${i >= likely.length ? '' : i ? 'alt' : 'yes'}">${san}</button>`,
+      )
       .join('');
     setHtml(
       find('.rv-fix'),
@@ -805,7 +816,7 @@ function Review(opts) {
     if (data.f) {
       opts.send({ t: 'fix', ply, san: data.f });
       fixing = false;
-      note = 'Applying the correction…';
+      note = button.closest('.rv-check') ? 'Confirming the move…' : 'Applying the correction…';
       setTimeout(() => {
         note = '';
         draw();

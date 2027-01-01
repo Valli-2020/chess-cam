@@ -15,8 +15,8 @@ The starting position is known, and pressing the clock tells when a move is comp
    - `quick` checks all legal moves, `fine` looks closer at the best 26.
    - `fine` transfers the look of the moved piece from its old square to the new one. This helps most with dark pieces on dark squares.
    - Up to 12 positions stay open in parallel, so later pictures can correct earlier mistakes.
-7. **Second look:** if a move is uncertain or looks odd, it is checked again with new pictures.
-8. **Illegal moves** (`odd`): if a move against the rules explains the picture clearly better than any legal one, the clock stops. Both looks have to agree.
+7. **Looking again:** if a move is uncertain or looks odd, it is checked with new pictures, up to five times in total. Pictures in which something else has changed are left out. The best result counts, and a confirmation by a player ends the checks.
+8. **Illegal moves** (`odd`): if a move against the rules explains the picture clearly better than any legal one, the clock stops. The first two usable pictures have to agree.
 
 A move counts as certain if it is more than 1 point ahead of the next best explanation and has more than 0.4 points itself (`result`). One point is roughly the area of a pawn.
 

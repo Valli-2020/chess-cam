@@ -249,7 +249,8 @@ def play(cam, clock, ply, picture=None, hand=False):
 
     `ply` counts half-moves from 1 and decides who taps the clock. The picture defaults to the frame
     with the same number. With `hand`, a hand moves above the board before the piece has moved.
-    Returns as soon as the move is in the list or the rule check has raised the alarm.
+    Returns as soon as the move is in the list and not being checked any more, or the rule check has raised
+    the alarm.
     """
     if hand:
         cam.evaluate("fakeCamera.hand(true)")
@@ -259,7 +260,9 @@ def play(cam, clock, ply, picture=None, hand=False):
     cam.wait_for_timeout(150 if hand else 300)
     started = time.monotonic()
     tap_side(clock, WHITE if ply % 2 else BLACK)
-    clock.wait_for_function("ply => st.moves.length >= ply || $('ill').open", arg=ply, timeout=25_000)
+    clock.wait_for_function(
+        "ply => (st.moves.length >= ply && !st.checking) || $('ill').open", arg=ply, timeout=25_000
+    )
     return time.monotonic() - started
 
 

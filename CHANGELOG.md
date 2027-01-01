@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.2 (2027-01-01)
+
+- An uncertain move is checked up to five times instead of twice. The clock shows the move already in the meantime.
+- New button "That's right" to confirm an uncertain move, also while it is still being checked. It is next to the yellow notice on the clock, so the clock does not stop, and next to "Fix move" in the game view.
+- "Fix move" is now directly below the board. The most likely move in the list is green.
+- The likely moves are still offered for an uncertain move after the game has gone on.
+
 ## 5.1.2 (2027-01-01)
 
 - Moves are recognized much more reliably in dark rooms with a lamp reflected on the board. The fix in 5.1.1 did not work in every setup, and the outlines of the pieces could still be far too long.
