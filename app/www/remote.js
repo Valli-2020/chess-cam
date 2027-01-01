@@ -592,13 +592,15 @@ function Remote(opts) {
     drawSoon();
   }
 
+  let sliderMovedAt = 0; // time of the last movement of a slider
   /* range: {min, max, step, val}, or null if the camera has no such setting */
   function updateSlider(name, adjustable, range) {
     const label = query(`[data-k=${name}]`);
     const input = label.querySelector('input');
     label.hidden = !adjustable || !range;
-    // Leave the slider alone while it is being moved
-    if (range && document.activeElement !== input) {
+    // Leave the slider alone while it is being moved. Not every browser focuses it then, and for a moment the
+    // state still has the value from before the last movement.
+    if (range && Date.now() - sliderMovedAt > 1000 && document.activeElement !== input) {
       input.min = range.min;
       input.max = range.max;
       input.step = range.step || 'any';
@@ -607,14 +609,23 @@ function Remote(opts) {
   }
 
   let sliderTimer = 0;
+  let sliderSentAt = 0;
   el.addEventListener('input', (e) => {
     const label = e.target.closest('[data-k]');
     if (!label) {
       return;
     }
+    const { k } = label.dataset;
     const v = +e.target.value;
+    sliderMovedAt = Date.now();
+    // The camera follows the finger in steps of 200 ms. But another brightness makes it check an alignment
+    // again, which blocks the controls for a moment, so that has to wait until the finger rests.
+    const delay = k === 'ev' && !inAlignMode() ? 80 : Math.max(0, sliderSentAt + 200 - Date.now());
     clearTimeout(sliderTimer);
-    sliderTimer = setTimeout(() => opts.send({ t: 'set', k: label.dataset.k, v }), 80);
+    sliderTimer = setTimeout(() => {
+      sliderSentAt = Date.now();
+      opts.send({ t: 'set', k, v });
+    }, delay);
   });
   el.addEventListener('change', (e) => e.target.blur()); // released: updateSlider may set it again
 
@@ -655,6 +666,7 @@ function Remote(opts) {
       return;
     }
     if (action === 'af' || action === 'ae') {
+      sliderMovedAt = 0;
       opts.send({ t: 'set', k: action });
     } else if (action) {
       opts.send({ t: action });
