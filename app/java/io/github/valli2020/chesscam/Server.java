@@ -88,6 +88,10 @@ public class Server {
 
   private static final int MAX_LINE = 8192;
   private static final int MAX_BODY = 1 << 20;
+
+  /** For the camera page: the list of past games alone can have several megabytes. */
+  private static final int MAX_LOCAL_BODY = 1 << 24;
+
   private static final int MAX_LOGS = 30;
   private static final int MAX_WRONG_CODES_PER_MINUTE = 6;
   private static final String GAME_ID = "[0-9]{6,16}";
@@ -176,10 +180,11 @@ public class Server {
     try (Socket connection = socketToServe) {
       connection.setTcpNoDelay(true);
       connection.setSoTimeout(30000);
+      int maxBody = connection.getInetAddress().isLoopbackAddress() ? MAX_LOCAL_BODY : MAX_BODY;
       InputStream in = new BufferedInputStream(connection.getInputStream());
       OutputStream out = new BufferedOutputStream(connection.getOutputStream());
       Request request;
-      while ((request = readRequest(in)) != null) {
+      while ((request = readRequest(in, maxBody)) != null) {
         if (request.path.equals("/api/events") && allowed(request, connection)) {
           streamEvents(out, request.role);
           return;
@@ -192,7 +197,7 @@ public class Server {
   }
 
   /** Reads the next request; null at the end of the connection or if it is malformed. */
-  private static Request readRequest(InputStream in) throws IOException {
+  private static Request readRequest(InputStream in, int maxBody) throws IOException {
     String first;
     do {
       first = readLine(in);
@@ -231,7 +236,7 @@ public class Server {
           break;
       }
     }
-    if (length < 0 || length > MAX_BODY) {
+    if (length < 0 || length > maxBody) {
       return null;
     }
     request.body = new byte[length];
