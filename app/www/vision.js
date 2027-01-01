@@ -99,12 +99,13 @@
   // the outlines missing the pieces. Taking all pieces off moved the test board by 0.09.
   const SHIFT_LIMIT = 0.3;
 
-  // A reflection on the board can mislead the estimate of the viewing angle, the pieces then seem to lean far too
-  // much. The sign: other angles separate the brightness of white and black pieces much better. Measured: at least
-  // 0.96 of the best separation normally, 0.55 with a reflection. Below SEPARATION_LIMIT it takes part in the
-  // decision with the weight SEPARATION.
-  const SEPARATION_LIMIT = 0.85;
-  const SEPARATION = 0.5;
+  // The viewing angle is the one with the most uniform colors. In dark pictures with a reflection this is misled,
+  // and the pieces seem to lean far too much. The sign: other angles separate the brightness of white and black
+  // pieces clearly better. Measured: 0.55 to 0.78 of the best separation if misled, otherwise at least 0.96.
+  // Below SEPARATION_LIMIT only the angles that reach SEPARATION of the best one are considered.
+  const SEPARATION_LIMIT = 0.9;
+  const SEPARATION = 0.95;
+  const UNDERPROMOTION = 2; // penalty for promoting to another piece than a queen
 
   // Value in Vision.since: the background at this pixel has never been seen
   const UNKNOWN = 65535;
@@ -577,8 +578,7 @@
     calibrate(img, corners, fen = START, quick) {
       const sorted = sortCorners(corners);
       const board = boardOf(fen);
-      let best = null; // lowest cost
-      let clearest = null; // lowest cost if the separation of both sides counts as well
+      const results = [];
       const test = (rot, f, hs) => {
         const geo = this.geometry(sorted, rot, f, hs);
         if (!geo || geo.cam[2] <= 0) {
@@ -604,28 +604,31 @@
           (brightness(3) < brightness(4) ? 5 : 0) +
           (brightness(1) < brightness(2) ? 5 : 0);
         // With wrong outlines the colors of the pieces mix with those of the squares, so both sides look alike
-        const separation = Math.max(1, (brightness(3) - brightness(4)) / 3);
-        const rating = cost - SEPARATION * Math.log(separation);
-        const r = { cost, rating, separation, g, S, labels, rot, f, hs };
-        if (!best || cost < best.cost) {
-          best = r;
-        }
-        if (!clearest || rating < clearest.rating) {
-          clearest = r;
-        }
-        return r;
+        const separation = Math.max(1, brightness(3) - brightness(4));
+        results.push({ cost, separation, rot, f, hs });
+        return { cost, g, S, labels, rot, f, hs };
       };
+      const lowestCost = (list) => list.reduce((a, b) => (b.cost < a.cost ? b : a));
       for (let rot = 0; rot < 4; rot++) {
         test(rot, 0.8, 1);
       }
-      if (!best) {
+      if (!results.length) {
         return null;
       }
+      const { rot, f: startF, hs: startHs } = lowestCost(results);
       if (quick) {
+        const best = test(rot, startF, startHs);
         return { cost: best.cost, rot: best.rot, g: best.g, S: best.S, ...this.judge(best, img) };
       }
       // Coarse search over focal length and height, then a finer one around the best values
-      const rot = best.rot;
+      const choose = () => {
+        const list = results.filter((r) => r.rot === rot);
+        const best = lowestCost(list);
+        const separation = Math.max(...list.map((r) => r.separation));
+        return best.separation >= SEPARATION_LIMIT * separation
+          ? best
+          : lowestCost(list.filter((r) => r.separation >= SEPARATION * separation));
+      };
       for (const f of this.wide
         ? [0.35, 0.45, 0.55, 0.65, 0.72, 0.8, 0.9, 1.05]
         : [0.65, 0.72, 0.8, 0.9, 1.05]) {
@@ -633,16 +636,14 @@
           test(rot, f, hs);
         }
       }
-      const misled = best.separation < SEPARATION_LIMIT * clearest.separation;
-      const { f, hs } = misled ? clearest : best;
+      const { f, hs } = choose();
       for (const df of [0.95, 1, 1.05]) {
         for (const dh of [-0.12, 0, 0.12]) {
           test(rot, f * df, hs + dh);
         }
       }
-      if (misled) {
-        best = clearest;
-      }
+      const chosen = choose();
+      const best = test(rot, chosen.f, chosen.hs);
       const S = best.S;
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
       this.g = best.g;
@@ -1334,10 +1335,10 @@
           this.fine(c, evidence, old, img, hand);
           done.set(id, { gain: c.score - before, placed: c.parts.map((p) => [p[1], c.placements[p[1]]]) });
         }
-        // The promoted pieces look similar, so prefer the queen. The expected move of a bot gets a bonus.
+        // Prefer the queen, many players leave the pawn or use another piece in its place. The expected move of a bot gets a bonus.
         const own =
           c.score -
-          (m.promotion && m.promotion !== 'q' && m.san !== expect ? 1 : 0) +
+          (m.promotion && m.promotion !== 'q' && m.san !== expect ? UNDERPROMOTION : 0) +
           (m.san === expect ? 1.5 : 0);
         const score = c.hyp.score + (known ? 0 : own);
         // Different paths can lead to the same position: keep the better one

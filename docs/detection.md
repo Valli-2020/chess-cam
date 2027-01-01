@@ -30,7 +30,8 @@ A move counts as certain if it is more than 1 point ahead of the next best expla
 | `ABS` | 0.2 | weight of the comparison with the complete position |
 | `SPR` | 0.8 | weight of the look of the piece |
 | `WIDE`, `NMAX` | 4, 120 | noise model |
-| `SEPARATION`, `SEPARATION_LIMIT` | 0.5, 0.85 | when and how much the brightness difference between both sides corrects the estimate of the viewing angle |
+| `SEPARATION_LIMIT`, `SEPARATION` | 0.9, 0.95 | when the colors count as misled by a reflection, and how well an angle must then separate the brightness of both sides |
+| `UNDERPROMOTION` | 2 | penalty for promoting to another piece than a queen |
 | `PATTERN_LIMIT` | 0.55 | how much of the pattern of the squares may show where pieces should stand, above it the board is empty |
 | `SECTION_CROSSINGS` (`cam.js`) | 24 | how many of the 49 inner crossings must be found in a part of the picture |
 | `BLOWN_BOARD`, `BLOWN_PICTURE` (`cam.js`) | 0.04, 0.005 | share of blown out pixels above which the brightness is lowered |
@@ -42,7 +43,7 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 
 | Test | Result |
 |---|---|
-| Four real games on a phone, replayed with the current code | 127 of 127 half-moves, 5 of them uncertain. One was forbidden castling, which raises the alarm |
+| Six real games on a phone, replayed with the current code | 203 of 203 half-moves, 4 of them uncertain. One was forbidden castling, which raises the alarm. In one more picture the piece was still being moved |
 | Random games composed from photos of a real board, not used for tuning | 228 of 228 half-moves |
 | Two well-known games composed the same way, on three photos | 413 of 414 half-moves |
 | Illegal moves named exactly | 108 of 120 |
@@ -50,7 +51,7 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 | "No piece moved" noticed | 24 of 24 |
 | False alarms on legal moves | 0 of 516 |
 
-**What this means:** there are only four real games so far, all on the same board. Three of them had a strong reflection of a lamp in the middle of the board. Two of these led to a correction of the calibration, only the third one (50 half-moves, none uncertain) was a real test of it. The other numbers come from pictures that were composed from photos of that board. Logs of games on other boards are welcome.
+**What this means:** there are only six real games so far, all on the same board. Five of them had a strong reflection of a lamp in the middle of the board, and four of these led to corrections of the calibration. So they are not independent evidence. The other numbers come from pictures that were composed from photos of that board. Logs of games on other boards are welcome.
 
 ## Known limits
 
@@ -65,7 +66,7 @@ Run `replay.sh`, `composed.sh` and `illegal.sh` after every change. What improve
 Every game has a log that can be downloaded as a ZIP file from the bottom of the game view.
 
 1. Unzip it to its own folder below `private/logs/`. The folder `private/` is ignored by Git, because logs contain pictures of your room and device IDs.
-2. Write the moves that were really played to `moves.txt`, in standard notation and separated by spaces, for example `e4 e5 Bc4 Na6`. Corrections made during the game are in the log as `correction`.
+2. Write the moves that were really played to `moves.txt`, in standard notation and separated by spaces, for example `e4 e5 Bc4 Na6`. Add a question mark (`e4?`) if the piece was still being moved in the picture, then the move is not counted. Corrections made during the game are in the log as `correction`.
 3. Run `bash app/test/replay.sh <folder name>`. It shows result, margin and alternatives for every move.
 
 `log.jsonl` has one line per event: `setup` (device, camera), `camera` (view, corners), `begin`, `press`, `move` (with `margin`, `own`, `odd`, `dbg`), `alarm`, `correction`, `end`, `error`. `003.jpg` is the picture after half-move 3, `003b.jpg` the second look, `empty.jpg` the empty board.

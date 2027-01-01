@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.1.2 (2027-01-01)
+
+- Moves are recognized much more reliably in dark rooms with a lamp reflected on the board. The fix in 5.1.1 did not work in every setup, and the outlines of the pieces could still be far too long.
+- A promotion is read as a queen more readily, also if the pawn or another piece stands in for it.
+
 ## 5.1.1 (2026-12-31)
 
 - The update notice no longer squeezes the camera preview. It now lies over the bottom of the screen.
