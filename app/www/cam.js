@@ -38,9 +38,9 @@ const makeCanvas = (w, h) => {
 
 let W = 0; // size of the images used for the recognition in pixels, the longer side is 640
 let H = 0;
-let analysisCtx; // canvas context of that size
-let preprocessor; // Vision of that size, only used to prepare raw images
 let ring = []; // latest images, oldest first: { t: time, img, motion: share of changed pixels 0..1 }
+let ringId = 0; // changes when the ring is emptied, images requested before that are then thrown away
+const timing = {}; // how long the last steps of the alignment took in ms, for the log
 
 /* What the camera is doing: 'start' camera is starting, 'err' camera failed, 'align' looking for the board
    or setting the corners, 'busy' calibrating, 'check' waiting for the player to confirm the alignment,
@@ -72,9 +72,11 @@ let checkedImg = null; // latest image that was compared with the alignment duri
 
 // Waiting times in ms before the next try if a camera is still in use. Many phones need a moment to release
 // one lens before they can open another one.
-const RETRY_DELAYS = [300, 700, 1200];
+const RETRY_DELAYS = [100, 200, 300, 500, 800, 1200];
 
-/* Opens the camera with the given device id, or the default rear camera, and returns its stream. */
+/* Opens the camera with the given device id, or the default rear camera, and returns its stream.
+   The images for the recognition have 640 pixels and the live view 800, so a higher resolution would only cost
+   time. This one is still sharp when the view is zoomed in 2×. */
 async function openCamera(id) {
   for (let i = 0; ; i++) {
     try {
@@ -82,8 +84,8 @@ async function openCamera(id) {
         audio: false,
         video: {
           ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }),
-          width: { ideal: 1920 },
-          height: { ideal: 1440 },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
         },
       });
     } catch (e) {
@@ -105,6 +107,7 @@ async function openFirstCamera(ids) {
   mode = 'start';
   errorText = '';
   push();
+  const started = performance.now();
   let error;
   for (const id of ids.length ? ids : [undefined]) {
     try {
@@ -120,6 +123,7 @@ async function openFirstCamera(ids) {
       await readCameraSettings();
       initImageSize();
       resetAlignment();
+      timing.camera = Math.round(performance.now() - started);
       push();
       return true;
     } catch (e) {
@@ -160,14 +164,18 @@ async function readCameraSettings() {
   }
 }
 
+/* Forgets all images, also those that are still being prepared. */
+function clearRing() {
+  ring = [];
+  ringId++;
+}
+
 /* Derives the size of the analyzed images from the video. */
 function initImageSize() {
   const scale = 640 / Math.max(v.videoWidth, v.videoHeight);
   W = Math.round(v.videoWidth * scale);
   H = Math.round(v.videoHeight * scale);
-  analysisCtx = makeCanvas(W, H).getContext('2d', { willReadFrequently: true });
-  preprocessor = new Vision(W, H);
-  ring = [];
+  clearRing();
 }
 
 // The phone was rotated: with another aspect ratio every alignment is worthless
@@ -260,7 +268,7 @@ async function setBrightness(value) {
     return false;
   }
   await sleep(700);
-  ring = [];
+  clearRing();
   return true;
 }
 
@@ -279,7 +287,7 @@ async function setHardwareZoom(z) {
   }
   hw = z;
   await constrain({ zoom: z });
-  ring = [];
+  clearRing();
 }
 
 /* Limits a view to the zoom range and to what the camera sees at the current hardware zoom. Changes `o`. */
@@ -298,25 +306,66 @@ function setView(o) {
   const z = +o.z || 1;
   setHardwareZoom(z < 0.97 ? minZoom() : 1);
   view = clampView({ z, cx: +o.cx, cy: +o.cy });
-  ring = [];
+  clearRing();
 }
 
-/* Draws the part of the camera image visible in view `q` into a canvas context, scaled to w×h pixels. */
-function drawFrame(ctx, w, h, q = view) {
+/* Part of the video that is visible in view `q`: [x, y, width, height] in pixels of the video */
+function videoPart(q) {
   const videoW = v.videoWidth;
   const videoH = v.videoHeight;
   const left = 0.5 - 0.5 / hw; // full coordinate of the video's left and top edge
-  ctx.drawImage(
-    v,
+  return [
     (q.cx - 0.5 / q.z - left) * hw * videoW,
     (q.cy - 0.5 / q.z - left) * hw * videoH,
     (hw / q.z) * videoW,
     (hw / q.z) * videoH,
-    0,
-    0,
-    w,
-    h,
-  );
+  ];
+}
+
+/* Draws the part of the camera image visible in view `q` into a canvas context, scaled to w×h pixels. */
+function drawFrame(ctx, w, h, q = view) {
+  ctx.drawImage(v, ...videoPart(q), 0, 0, w, h);
+}
+
+/* Returns a function that sends a request to a worker and resolves with its answer `field`. */
+function workerCalls(worker, field) {
+  const pending = {}; // open requests by id: [resolve, reject]
+  let lastId = 0;
+  worker.onmessage = ({ data }) => {
+    const [resolve, reject] = pending[data.id];
+    delete pending[data.id];
+    if (data.err) {
+      reject(new Error(data.err));
+    } else {
+      resolve(data[field]);
+    }
+  };
+  return (m, transfer = []) =>
+    new Promise((resolve, reject) => {
+      m.id = ++lastId;
+      pending[m.id] = [resolve, reject];
+      worker.postMessage(m, transfer);
+    });
+}
+
+const frameWorker = new Worker('frame-worker.js');
+const callFrameWorker = workerCalls(frameWorker, 'img');
+frameWorker.onerror = (e) => {
+  errorText = 'The camera images cannot be read: ' + (e.message || '');
+  mode = 'err';
+  push();
+};
+
+/* Current camera image in view `q` with w×h pixels, ready for the recognition. */
+async function grabImage(w, h, q = view) {
+  const [x, y, width, height] = videoPart(q);
+  // A bitmap only starts at whole pixels, the worker cuts off the rest
+  const x0 = Math.max(0, Math.floor(x));
+  const y0 = Math.max(0, Math.floor(y));
+  const x1 = Math.min(v.videoWidth, Math.ceil(x + width));
+  const y1 = Math.min(v.videoHeight, Math.ceil(y + height));
+  const bitmap = await createImageBitmap(v, x0, y0, x1 - x0, y1 - y0);
+  return callFrameWorker({ bitmap, from: [x - x0, y - y0, width, height], w, h }, [bitmap]);
 }
 
 /* What Vision needs to know about a view: zoom, position of the optical axis in pixels, and whether it is an
@@ -353,19 +402,49 @@ function motionBetween(before, after, roi) {
   return changedCount / checked;
 }
 
+let sampling = false; // true while sampleFrame() waits for an image
+let sampleTicks = 0;
+
+/* Does anything need the next image? Nobody looks for the board without a second device, and between two games
+   every third image is enough. */
+function imageNeeded() {
+  if (!W || v.readyState < 2 || mode === 'start' || mode === 'err') {
+    return false;
+  }
+  if (mode === 'align' && peers < 1) {
+    return false;
+  }
+  return mode !== 'run' || (game.on && !game.result) || sampleTicks % 3 === 0;
+}
+
 /* Adds the current camera image to the ring. Runs all the time, so that a press of the clock can also use
    images from just before it. */
-function sampleFrame() {
-  if (!W || v.readyState < 2 || mode === 'start' || mode === 'err') {
+async function sampleFrame() {
+  sampleTicks++;
+  if (sampling || !imageNeeded()) {
     return;
   }
-  drawFrame(analysisCtx, W, H);
-  const img = preprocessor.prep(analysisCtx.getImageData(0, 0, W, H).data);
+  sampling = true;
+  const id = ringId;
+  const t = performance.now();
+  let img;
+  try {
+    img = await grabImage(W, H);
+  } catch (e) {
+    console.warn('image', e); // the camera was closed in the meantime
+    return;
+  } finally {
+    sampling = false;
+  }
+  if (id !== ringId) {
+    return;
+  }
+  timing.image = Math.round(performance.now() - t);
   const last = ring[ring.length - 1];
   const alignment =
     mode === 'run' ? act : mode === 'check' || mode === 'empty' || mode === 'refill' ? cand : null;
   const motion = last ? motionBetween(last.img, img, alignment && alignment.roi) : 1;
-  ring.push({ t: performance.now(), img, motion });
+  ring.push({ t, img, motion });
   while (ring.length > (mode === 'run' ? 30 : 4)) {
     ring.shift();
   }
@@ -428,9 +507,9 @@ function stillImage() {
 
 /* Waits up to about two seconds for an image that is newer than this call and has no motion. */
 async function freshImage() {
-  ring = [];
-  for (let i = 0; i < 14; i++) {
-    await sleep(130);
+  clearRing();
+  for (const start = performance.now(); performance.now() - start < 1800; ) {
+    await sleep(40);
     if (ring.length > 1 && ring[ring.length - 1].motion < 0.02) {
       break;
     }
@@ -441,17 +520,6 @@ async function freshImage() {
 /* ---------- Recognition in the background ---------- */
 
 const visionWorker = new Worker('vision-worker.js');
-const pendingCalls = {}; // open requests to the worker by id: [resolve, reject]
-let lastCallId = 0;
-visionWorker.onmessage = (e) => {
-  const [resolve, reject] = pendingCalls[e.data.id];
-  delete pendingCalls[e.data.id];
-  if (e.data.err) {
-    reject(new Error(e.data.err));
-  } else {
-    resolve(e.data.ok);
-  }
-};
 visionWorker.onerror = (e) => {
   errorText = 'The move recognition does not start: ' + (e.message || '');
   mode = 'err';
@@ -459,17 +527,13 @@ visionWorker.onerror = (e) => {
 };
 
 /* Sends a request to vision-worker.js, `m.t` is the name of the handler there. */
-const callVision = (m) =>
-  new Promise((resolve, reject) => {
-    m.id = ++lastCallId;
-    pendingCalls[m.id] = [resolve, reject];
-    visionWorker.postMessage(m);
-  });
+const callVision = workerCalls(visionWorker, 'ok');
 
 /* Position the board should show right now. */
 const expectedFen = () => (game.on && !game.result ? game.fen : Vision.START);
 
 let searching = false; // true while searchBoard() waits for the worker
+let nextSearch = 0; // earliest time for the next try, the camera needs a moment to adapt to the light
 let alignRun = 0; // counts alignment steps, a result that arrives with an old number is ignored
 
 const BOARD_EMPTY = 'The board looks empty. Set up the pieces, then it goes on by itself.';
@@ -502,11 +566,11 @@ async function findIn(q) {
   const scale = 960 / Math.max(W, H);
   const w = Math.round(W * scale);
   const h = Math.round(H * scale);
-  const ctx = makeCanvas(w, h).getContext('2d', { willReadFrequently: true });
-  drawFrame(ctx, w, h, q);
-  const img = new Vision(w, h).prep(ctx.getImageData(0, 0, w, h).data);
+  const img = await grabImage(w, h, q);
   const blown = blownShare(img, w, h);
+  const started = performance.now();
   const r = await callVision({ t: 'find', w, h, optics: optics(w, h, q), img, fen: expectedFen() });
+  timing.find = Math.round(performance.now() - started);
   return { blown, result: r && { ...r, corners: r.corners && r.corners.map((p) => toFull(p, w, h, q)) } };
 }
 
@@ -542,6 +606,7 @@ async function changeBrightness(value) {
 async function searchBoard() {
   if (
     searching ||
+    performance.now() < nextSearch ||
     mode !== 'align' ||
     auto !== 'search' ||
     peers < 1 ||
@@ -590,6 +655,7 @@ async function searchBoard() {
         }
         section = (section + 1) % SEARCH_SECTIONS.length;
         await adaptBrightness(blown);
+        nextSearch = performance.now() + 500;
       }
     }
   } catch (e) {
@@ -597,7 +663,7 @@ async function searchBoard() {
   }
   searching = false;
 }
-setInterval(searchBoard, 700);
+setInterval(searchBoard, 150);
 
 /* Places the corners on a large square in the middle of the view. */
 function setDefaultCorners() {
@@ -664,6 +730,7 @@ async function calibrate(isAuto) {
       throw 0;
     }
     const usedView = { ...view };
+    const started = performance.now();
     const r = await callVision({
       t: 'calibrate',
       w: W,
@@ -673,6 +740,7 @@ async function calibrate(isAuto) {
       fen: expectedFen(),
       corners: corners.map((c) => toPx(c, W, H, usedView)),
     });
+    timing.calibrate = Math.round(performance.now() - started);
     if (id !== alignRun) {
       return;
     }
@@ -779,6 +847,7 @@ function logSetup() {
     lens,
     lenses: lenses.length,
     hw,
+    timing,
   });
 }
 
@@ -1143,7 +1212,7 @@ const messageHandlers = {
       await constrain({ ...saved.advanced, ...(capabilities.zoom ? { zoom: saved.hw } : {}) });
       hw = saved.hw;
       view = { ...act.view };
-      ring = [];
+      clearRing();
       ready = true;
       mode = 'run';
       push();
@@ -1163,7 +1232,7 @@ const messageHandlers = {
     act = alignment;
     beforeEdit = null;
     mode = 'run';
-    ring = [];
+    clearRing();
     ready = true;
     touch();
     push();
@@ -1808,6 +1877,24 @@ let sendingFrame = false; // true while an image is being drawn and uploaded
 let gameOutline = null; // outline pixels of the current position
 let gameOutlineFen = -1; // position they belong to
 
+let liveCtx = null; // canvas for these images
+let outlineLayer = null; // the outlines as an image: { outline, canvas }, painting every pixel again is slow
+
+/* The pixels of `outline` as a canvas of w×h pixels, `scale` times as large as the analyzed images. */
+function outlineImage(outline, w, h, scale) {
+  const old = outlineLayer;
+  if (!old || old.outline !== outline || old.canvas.width !== w || old.canvas.height !== h) {
+    const canvas = makeCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#4dfaff';
+    for (const p of outline) {
+      ctx.fillRect((p % W) * scale, ((p / W) | 0) * scale, 1.7, 1.7);
+    }
+    outlineLayer = { outline, canvas };
+  }
+  return outlineLayer.canvas;
+}
+
 // Uploads images as long as the second device asks for them, with the expected pieces outlined
 setInterval(async () => {
   if (sendingFrame || !W || performance.now() - lastViewRequest > 4000 || v.readyState < 2) {
@@ -1818,8 +1905,12 @@ setInterval(async () => {
     const scale = 800 / Math.max(W, H);
     const w = Math.round(W * scale);
     const h = Math.round(H * scale);
-    const c = makeCanvas(w, h);
-    const ctx = c.getContext('2d');
+    if (!liveCtx || liveCtx.canvas.width !== w || liveCtx.canvas.height !== h) {
+      liveCtx = makeCanvas(w, h).getContext('2d');
+    }
+    const ctx = liveCtx;
+    const c = ctx.canvas;
+    ctx.clearRect(0, 0, w, h);
     const usedView = { ...view };
     drawFrame(ctx, w, h, usedView);
     let outline = null;
@@ -1835,10 +1926,7 @@ setInterval(async () => {
       outline = gameOutline;
     }
     if (outline) {
-      ctx.fillStyle = '#4dfaff';
-      for (const p of outline) {
-        ctx.fillRect((p % W) * scale, ((p / W) | 0) * scale, 1.7, 1.7);
-      }
+      ctx.drawImage(outlineImage(outline, w, h, scale), 0, 0);
     }
     const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.72));
     await fetch('/api/frame?role=cam', {
@@ -2220,8 +2308,8 @@ function think() {
     sf.postMessage(elo < 1320 ? 'go depth ' + (elo < 800 ? 4 : 7) : 'go movetime 700');
     return true;
   }
-  if (job) {
-    return true;
+  if (job || working) {
+    return true; // the recognition gets the processor for itself, processQueue() calls this again
   }
   const missing = game.moves.length ? missingPositions(game.moves, game.analysis) : [];
   if (missing.length) {

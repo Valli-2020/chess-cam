@@ -401,8 +401,9 @@
             right = Math.max(right, x);
           }
         }
-        for (let x = Math.max(0, Math.ceil(left)); x <= Math.min(w - 1, Math.floor(right)); x++) {
-          callback(y * w + x);
+        const end = y * w + Math.min(w - 1, Math.floor(right));
+        for (let p = y * w + Math.max(0, Math.ceil(left)); p <= end; p++) {
+          callback(p);
         }
       }
     }
@@ -415,8 +416,10 @@
          pa, ka                  area of a pawn (average) and of the largest king in pixels
          order                   squares from far to near, for painting with occlusion
          roi                     indices of all pixels that can show the board or a piece
-         at                      per pixel: its position in roi or -1 */
-    build(geo) {
+         at                      per pixel: its position in roi or -1
+       With `draft` only ground, mask, order and roi are filled. That is all render() and classStats() need, and
+       several times faster, because most masks are never computed. */
+    build(geo, draft) {
       const { w, h } = this;
       const g = { ...geo, masks: {} };
       const ground = new Uint8Array(w * h);
@@ -435,35 +438,35 @@
       }
       g.ground = ground;
 
-      // The outline of a piece is the union of the hulls around neighboring rings of the profile
-      const pieceMask = (kind, square, placement) => {
+      // Calls callback(pixel index), for some pixels twice. The outline of a piece is the union of the hulls around neighboring rings of the profile
+      const pieceOutline = (kind, square, placement, callback) => {
         const x = (square % 8) + 0.5 + OFF[placement][0];
         const y = (square >> 3) + 0.5 + OFF[placement][1];
         const height = HEIGHT[kind] * g.hs;
-        const out = [];
-        const id = ++this.maskId;
         const rings = PROFILE.map(([z, r]) =>
           Array.from({ length: 12 }, (_, i) =>
             g.P(x + r * Math.cos((i * Math.PI) / 6), y + r * Math.sin((i * Math.PI) / 6), z * height),
           ),
         );
         for (let i = 1; i < rings.length; i++) {
-          this.fillPoly(hull(rings[i - 1].concat(rings[i])), (p) => {
-            if (this.maskStamp[p] !== id) {
-              this.maskStamp[p] = id;
-              out.push(p);
-            }
-          });
+          this.fillPoly(hull(rings[i - 1].concat(rings[i])), callback);
         }
+      };
+      const pieceMask = (kind, square, placement) => {
+        const out = [];
+        const id = ++this.maskId;
+        pieceOutline(kind, square, placement, (p) => {
+          if (this.maskStamp[p] !== id) {
+            this.maskStamp[p] = id;
+            out.push(p);
+          }
+        });
         return Int32Array.from(out);
       };
-      for (const kind in HEIGHT) {
-        g.masks[kind] = Array.from({ length: 64 }, (_, s) => pieceMask(kind, s, 0));
-      }
-      // Masks for the other placements are computed when they are needed
+      // Masks are computed when they are needed
       const cache = new Map();
       g.mask = (kind, square, placement) => {
-        if (!placement) {
+        if (!placement && g.masks[kind]) {
           return g.masks[kind][square];
         }
         const key = kind + square + '/' + placement;
@@ -490,28 +493,32 @@
         return { b, d, l, R, n: l > 1 ? [(-d[1] / l) * R, (d[0] / l) * R] : [R, 0] };
       };
 
-      g.pa = Math.max(1, g.masks.p.reduce((sum, m) => sum + m.length, 0) / 64);
-      g.ka = Math.max(...g.masks.k.map((m) => m.length));
+      for (const kind in HEIGHT) {
+        if (!draft) {
+          g.masks[kind] = Array.from({ length: 64 }, (_, s) => pieceMask(kind, s, 0));
+        }
+      }
       const distance = (s) => Math.hypot((s % 8) + 0.5 - g.cam[0], (s >> 3) + 0.5 - g.cam[1]);
       g.order = Array.from({ length: 64 }, (_, s) => s).sort((p, q) => distance(q) - distance(p));
 
       // Everything that a king on any square would cover, plus the board itself
-      const inRoi = new Uint8Array(w * h);
-      for (let i = 0; i < w * h; i++) {
-        inRoi[i] = ground[i] ? 1 : 0;
+      const inRoi = ground.slice();
+      for (let s = 0; s < 64; s++) {
+        pieceOutline('k', s, 0, (p) => (inRoi[p] = 1));
       }
-      for (const s of g.order) {
-        for (const p of g.masks.k[s]) {
-          inRoi[p] = 1;
-        }
-      }
-      g.roi = [];
+      const roi = new Int32Array(w * h);
+      let size = 0;
       for (let i = 0; i < w * h; i++) {
         if (inRoi[i]) {
-          g.roi.push(i);
+          roi[size++] = i;
         }
       }
-      g.roi = Int32Array.from(g.roi);
+      g.roi = roi.slice(0, size);
+      if (draft) {
+        return g;
+      }
+      g.pa = Math.max(1, g.masks.p.reduce((sum, m) => sum + m.length, 0) / 64);
+      g.ka = Math.max(...g.masks.k.map((m) => m.length));
       g.at = new Int32Array(w * h).fill(-1);
       g.roi.forEach((p, i) => (g.at[p] = i));
       return g;
@@ -544,21 +551,33 @@
     /* Color statistics per class (index 1..4, see the top of the file) for a label image:
        n = number of pixels, m = mean RGB, v = variance per channel (+60, so that it never gets too small) */
     classStats(g, labels, img) {
-      const S = Array.from({ length: 5 }, () => ({ n: 0, m: [0, 0, 0], v: [0, 0, 0] }));
-      for (const p of g.roi) {
+      // Calibrating runs this dozens of times, so the sums are in one flat array: n, 3 sums, 3 sums of squares
+      const { roi, ground } = g;
+      const sums = new Float64Array(5 * 7);
+      for (let i = 0; i < roi.length; i++) {
+        const p = roi[i];
         const label = labels[p];
-        const k = label ? (label & 128 ? 3 : 4) : g.ground[p];
+        const k = label ? (label & 128 ? 3 : 4) : ground[p];
         if (!k) {
           continue;
         }
-        const s = S[k];
-        s.n++;
-        for (let c = 0; c < 3; c++) {
-          const v = img[p * 3 + c];
-          s.m[c] += v;
-          s.v[c] += v * v;
-        }
+        const o = k * 7;
+        const red = img[p * 3];
+        const green = img[p * 3 + 1];
+        const blue = img[p * 3 + 2];
+        sums[o]++;
+        sums[o + 1] += red;
+        sums[o + 2] += green;
+        sums[o + 3] += blue;
+        sums[o + 4] += red * red;
+        sums[o + 5] += green * green;
+        sums[o + 6] += blue * blue;
       }
+      const S = Array.from({ length: 5 }, (_, k) => ({
+        n: sums[k * 7],
+        m: [...sums.subarray(k * 7 + 1, k * 7 + 4)],
+        v: [...sums.subarray(k * 7 + 4, k * 7 + 7)],
+      }));
       for (const s of S) {
         for (let c = 0; c < 3; c++) {
           s.m[c] /= s.n || 1;
@@ -571,7 +590,7 @@
     /* Finds orientation, focal length and height of the pieces for an image of a known position: the areas
        that should show the same class must have colors that are as uniform as possible.
        corners: board corners in any order, fen: the position on the board
-       quick:   only find the orientation; returns {cost, rot, ok, empty, g, S}, leaves this object unchanged
+       quick:   only find the orientation; returns {cost, rot, ok, empty}, leaves this object unchanged
        Otherwise returns and stores info: elev, rot, f, hs (see geometry), cost (lower is better),
        ok, empty (see judge) and contrast (brightness of dark squares minus black pieces, 0..255).
        Returns null if the corners cannot belong to a board. */
@@ -579,12 +598,12 @@
       const sorted = sortCorners(corners);
       const board = boardOf(fen);
       const results = [];
-      const test = (rot, f, hs) => {
+      const test = (rot, f, hs, draft = true) => {
         const geo = this.geometry(sorted, rot, f, hs);
         if (!geo || geo.cam[2] <= 0) {
           return null;
         }
-        const g = this.build(geo);
+        const g = this.build(geo, draft);
         const labels = this.render(g, board);
         const S = this.classStats(g, labels, img);
         // Average log standard deviation of the colors, plus penalties for an impossible perspective and
@@ -618,7 +637,7 @@
       const { rot, f: startF, hs: startHs } = lowestCost(results);
       if (quick) {
         const best = test(rot, startF, startHs);
-        return { cost: best.cost, rot: best.rot, g: best.g, S: best.S, ...this.judge(best, img) };
+        return { cost: best.cost, rot: best.rot, ...this.judge(best, img) };
       }
       // Coarse search over focal length and height, then a finer one around the best values
       const choose = () => {
@@ -643,7 +662,7 @@
         }
       }
       const chosen = choose();
-      const best = test(rot, chosen.f, chosen.hs);
+      const best = test(rot, chosen.f, chosen.hs, false);
       const S = best.S;
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
       this.g = best.g;

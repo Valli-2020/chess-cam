@@ -62,23 +62,17 @@
     for (let i = 0; i < w * h; i++) {
       gray[i] = img[i * 3] * 0.35 + img[i * 3 + 1] * 0.5 + img[i * 3 + 2] * 0.15;
     }
-    const KERNEL = [1, 4, 6, 4, 1];
     for (let y = 0; y < h; y++) {
       for (let x = 2; x < w - 2; x++) {
-        let sum = 0;
-        for (let k = -2; k <= 2; k++) {
-          sum += KERNEL[k + 2] * gray[y * w + x + k];
-        }
-        rows[y * w + x] = sum / 16;
+        const p = y * w + x;
+        rows[p] = (gray[p - 2] + 4 * gray[p - 1] + 6 * gray[p] + 4 * gray[p + 1] + gray[p + 2]) / 16;
       }
     }
     for (let y = 2; y < h - 2; y++) {
       for (let x = 0; x < w; x++) {
-        let sum = 0;
-        for (let k = -2; k <= 2; k++) {
-          sum += KERNEL[k + 2] * rows[(y + k) * w + x];
-        }
-        gray[y * w + x] = sum / 16;
+        const p = y * w + x;
+        gray[p] =
+          (rows[p - 2 * w] + 4 * rows[p - w] + 6 * rows[p] + 4 * rows[p + w] + rows[p + 2 * w]) / 16;
       }
     }
 
