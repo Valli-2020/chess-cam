@@ -412,7 +412,9 @@ public class Server {
     try {
       out.write(
           ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n"
-                  + "Connection: close\r\n\r\n")
+                  + "Connection: close\r\n\r\n"
+                  // Browsers would wait three seconds or more before they connect again
+                  + "retry: 1000\n\n")
               .getBytes());
       out.flush();
       for (Client client : clients) {

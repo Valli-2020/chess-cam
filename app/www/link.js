@@ -38,14 +38,19 @@ function Link(role, key, onMessage, onState) {
 
   // The server pings every two seconds. After nine silent seconds the connection is dead, even if the
   // browser has not noticed.
-  setInterval(() => {
+  const checkConnection = () => {
     if (lastSeen && Date.now() - lastSeen > 9000) {
       lastSeen = Date.now();
       source.close();
       onState(-1);
       open();
     }
-  }, 3000);
+  };
+  setInterval(checkConnection, 3000);
+  // The screen was switched on again: find out right away
+  document.addEventListener('visibilitychange', checkConnection);
+
+  const post = (message) => fetch('/api/send' + query, { method: 'POST', body: JSON.stringify(message) });
 
   /* Delivers the outbox in order and retries until each message went through. */
   async function flush() {
@@ -55,7 +60,7 @@ function Link(role, key, onMessage, onState) {
     sending = true;
     while (outbox.length) {
       try {
-        const r = await fetch('/api/send' + query, { method: 'POST', body: JSON.stringify(outbox[0]) });
+        const r = await post(outbox[0]);
         if (r.status === 403) {
           outbox = [];
           break;
@@ -74,9 +79,14 @@ function Link(role, key, onMessage, onState) {
   open();
   return {
     send(message) {
-      // Only the latest view and zoom matter. The first entry may be on its way already, so it stays.
-      if (message.t === 'view' || message.t === 'zoom') {
-        outbox = outbox.filter((x, i) => i === 0 || x.t !== message.t);
+      // Only says that somebody is watching and is repeated anyway: no other message should wait for it
+      if (message.t === 'view') {
+        post(message).catch(() => {});
+        return;
+      }
+      // Only the latest zoom matters. The first entry may be on its way already, so it stays.
+      if (message.t === 'zoom') {
+        outbox = outbox.filter((x, i) => i === 0 || x.t !== 'zoom');
       }
       outbox.push(message);
       flush();
