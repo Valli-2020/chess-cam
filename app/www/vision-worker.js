@@ -1,7 +1,7 @@
 /* Web worker that runs the move recognition, so that the camera page stays responsive.
    Request: { id, t: <name of a handler below>, ... }, answer: { id, ok: <result> } or { id, err: <text> }.
    Images are Uint8ClampedArrays with three bytes per pixel, corners are pixel positions [x, y] in them. */
-importScripts('chess.js', 'vision.js', 'find.js');
+importScripts('chess.js', 'kernels.wasm.js', 'kernels.js', 'vision.js', 'find.js');
 
 let vision = null; // the Vision in use for the game
 let candidate = null; // calibrated Vision the player has not accepted yet

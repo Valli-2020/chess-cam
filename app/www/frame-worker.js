@@ -6,7 +6,7 @@
    Live view: the same with quality (0..1), and optionally outline: { pixels: indices in an image that is `width`
    pixels wide, width }, or null to remove it. It stays until it is changed.
      Answer: { id, ok } with the JPEG file as a Blob. */
-importScripts('vision.js');
+importScripts('kernels.wasm.js', 'kernels.js', 'vision.js');
 
 const tools = new Map(); // canvas context and Vision by image size
 let liveCtx = null;

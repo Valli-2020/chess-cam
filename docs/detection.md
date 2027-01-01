@@ -20,6 +20,17 @@ The starting position is known, and pressing the clock tells when a move is comp
 
 A move counts as certain if it is more than 1 point ahead of the next best explanation and has more than 0.4 points itself (`result`). One point is roughly the area of a pawn.
 
+## Speed
+
+The loops that touch the most pixels also exist as WebAssembly with SIMD (`app/wasm/kernels.c`): smoothing an image, looking for crossings, comparing camera positions while calibrating, and aligning. The workers use them if the browser supports SIMD (Chrome 91 or newer), otherwise the same loops run in JavaScript. Both give exactly the same results.
+
+After a change of `kernels.c` or of one of these loops:
+
+1. `bash app/wasm/build.sh` compiles `kernels.c` to `app/www/kernels.wasm.js`. It needs `clang` and `wasm-ld`. The result belongs in Git, so building the app does not need them.
+2. `node app/test/kernels.js` compares both versions bit by bit.
+
+`Vision.kernels = null` switches WebAssembly off.
+
 ## Tuning constants in `vision.js`
 
 | Name | Value | Meaning |

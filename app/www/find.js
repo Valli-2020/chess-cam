@@ -51,11 +51,26 @@
     return h && h.map((v, i) => (i < 6 ? v * scale : v));
   }
 
-  /* Finds the crossings in an image from Vision.prep(). Returns
-       points      list of {x, y, v, th}, strongest first: position (with fractions of a pixel), strength,
-                   and the directions of the two edges in radians
-       brightness  function (x, y): interpolated brightness of the smoothed image, 0..255 */
-  function crossings(img, w, h) {
+  // Circles around a possible crossing: radius in pixels and the offsets of the points on it
+  const POINTS = 32;
+  const CIRCLES = [9, 6].map((r) =>
+    Array.from({ length: POINTS }, (_, k) => [
+      r * Math.cos((k * 2 * Math.PI) / POINTS),
+      r * Math.sin((k * 2 * Math.PI) / POINTS),
+    ]),
+  );
+
+  const D = 3; // distance for the derivatives in pixels
+  const BORDER = 13; // no crossings are searched closer to the edge of the image
+  const LEAST_STRENGTH = 25;
+
+  /* Looks for saddle points of the brightness in an image from Vision.prep(). Returns
+       gray    the brightness of the smoothed image, 0..255
+       maxima  list of [strength, x, y], row by row */
+  function saddlePoints(img, w, h) {
+    if (Vision.kernels) {
+      return Vision.kernels.saddlePoints(img, w, h, BORDER, LEAST_STRENGTH);
+    }
     // Gray image, smoothed with the kernel 1 4 6 4 1 in both directions
     const rows = new Float32Array(w * h);
     const gray = new Float32Array(w * h);
@@ -71,14 +86,11 @@
     for (let y = 2; y < h - 2; y++) {
       for (let x = 0; x < w; x++) {
         const p = y * w + x;
-        gray[p] =
-          (rows[p - 2 * w] + 4 * rows[p - w] + 6 * rows[p] + 4 * rows[p + w] + rows[p + 2 * w]) / 16;
+        gray[p] = (rows[p - 2 * w] + 4 * rows[p - w] + 6 * rows[p] + 4 * rows[p + w] + rows[p + 2 * w]) / 16;
       }
     }
 
     // A crossing is a saddle point of the brightness: the determinant of the second derivatives is negative
-    const D = 3; // distance for the derivatives
-    const BORDER = 13;
     const strength = new Float32Array(w * h);
     for (let y = BORDER; y < h - BORDER; y++) {
       for (let x = BORDER; x < w - BORDER; x++) {
@@ -99,7 +111,7 @@
       next: for (let x = BORDER; x < w - BORDER; x++) {
         const p = y * w + x;
         const v = strength[p];
-        if (v < 25) {
+        if (v < LEAST_STRENGTH) {
           continue;
         }
         for (let j = -4; j <= 4; j++) {
@@ -114,6 +126,16 @@
         maxima.push([v, x, y]);
       }
     }
+    return { gray, maxima };
+  }
+
+  /* Finds the crossings in an image from Vision.prep(). Returns
+       points      list of {x, y, v, x0, y0}, strongest first: position with and without fractions of a pixel,
+                   and strength. Not all of them are really crossings, see directions()
+       directions  function (point): directions of the two edges in radians, null if it is not a crossing
+       brightness  function (x, y): interpolated brightness of the smoothed image, 0..255 */
+  function crossings(img, w, h) {
+    const { gray, maxima } = saddlePoints(img, w, h);
     maxima.sort((a, b) => b[0] - a[0]);
 
     const brightness = (x, y) => {
@@ -127,8 +149,7 @@
       );
     };
 
-    const points = [];
-    for (const [v, x0, y0] of maxima.slice(0, 1500)) {
+    const points = maxima.slice(0, 1500).map(([v, x0, y0]) => {
       // Exact position: where the gradient is zero (one Newton step)
       const p = y0 * w + x0;
       const gx = (gray[p + D] - gray[p - D]) / 2 / D;
@@ -138,60 +159,49 @@
       const xy =
         (gray[p + D * w + D] + gray[p - D * w - D] - gray[p + D * w - D] - gray[p - D * w + D]) / 4 / D / D;
       const det = xx * yy - xy * xy;
-      let x = x0 - (yy * gx - xy * gy) / det;
-      let y = y0 - (xx * gy - xy * gx) / det;
-      if (!(Math.hypot(x - x0, y - y0) < 3)) {
-        x = x0;
-        y = y0;
-      }
+      const x = x0 - (yy * gx - xy * gy) / det;
+      const y = y0 - (xx * gy - xy * gx) / det;
+      return Math.hypot(x - x0, y - y0) < 3 ? { x, y, v, x0, y0 } : { x: x0, y: y0, v, x0, y0 };
+    });
 
-      // Check the brightness on a circle around the point: it must have enough contrast, look the same after
-      // half a turn, and change between bright and dark exactly four times
-      let point = null;
-      for (const r of [9, 6]) {
-        const N = 32;
-        const ring = [];
+    // Check the brightness on a circle around the point: it must have enough contrast, look the same after
+    // half a turn, and change between bright and dark exactly four times
+    const ring = new Float64Array(POINTS);
+    const directions = ({ x, y }) => {
+      for (const circle of CIRCLES) {
         let mean = 0;
-        for (let k = 0; k < N; k++) {
-          ring[k] = brightness(
-            x + r * Math.cos((k * 2 * Math.PI) / N),
-            y + r * Math.sin((k * 2 * Math.PI) / N),
-          );
-          mean += ring[k] / N;
+        for (let k = 0; k < POINTS; k++) {
+          ring[k] = brightness(x + circle[k][0], y + circle[k][1]);
+          mean += ring[k] / POINTS;
         }
         let power = 0;
         let symmetry = 0;
-        for (let k = 0; k < N; k++) {
+        for (let k = 0; k < POINTS; k++) {
           ring[k] -= mean;
           power += ring[k] * ring[k];
         }
-        for (let k = 0; k < N; k++) {
-          symmetry += ring[k] * ring[(k + N / 2) % N];
+        for (let k = 0; k < POINTS; k++) {
+          symmetry += ring[k] * ring[(k + POINTS / 2) % POINTS];
         }
-        if (Math.sqrt(power / N) < 7 || symmetry / power < 0.45) {
+        if (Math.sqrt(power / POINTS) < 7 || symmetry / power < 0.45) {
           continue;
         }
         const edges = []; // angles where the brightness changes
-        for (let k = 0; k < N; k++) {
+        for (let k = 0; k < POINTS; k++) {
           const a = ring[k];
-          const b = ring[(k + 1) % N];
+          const b = ring[(k + 1) % POINTS];
           if (a < 0 !== b < 0) {
-            edges.push(((k + a / (a - b)) * 2 * Math.PI) / N);
+            edges.push(((k + a / (a - b)) * 2 * Math.PI) / POINTS);
           }
         }
-        if (edges.length !== 4) {
-          continue;
+        if (edges.length === 4) {
+          // Opposite edges belong to the same line
+          return [(edges[0] + edges[2] - Math.PI) / 2, (edges[1] + edges[3] - Math.PI) / 2];
         }
-        // Opposite edges belong to the same line
-        const th = [(edges[0] + edges[2] - Math.PI) / 2, (edges[1] + edges[3] - Math.PI) / 2];
-        point = { x, y, v, th };
-        break;
       }
-      if (point) {
-        points.push(point);
-      }
-    }
-    return { points, brightness };
+      return null;
+    };
+    return { points, directions, brightness };
   }
 
   /* Angle between two lines in radians, 0..pi/2 */
@@ -200,15 +210,11 @@
     return Math.min(d, Math.PI - d);
   };
 
-  /* Connects crossings to grids. Returns the two best ones as {n, H, points}: number of crossings that fit
-     (49 at most), homography from grid to image coordinates, and the crossings as [[i, j], [x, y], point]. */
-  function grids(img, w, h) {
-    const { points, brightness } = crossings(img, w, h);
-    const size = Math.max(w, h);
-
-    // Buckets of 40 x 40 pixels for a fast search in the neighborhood
+  /* Fast search among points {x, y}, with buckets of 40 x 40 pixels. Every point gets its index as i. */
+  function neighborhood(points, w, h) {
     const BUCKET = 40;
     const cols = Math.ceil(w / BUCKET);
+    const rows = Math.ceil(h / BUCKET);
     const buckets = new Map();
     points.forEach((p, i) => {
       p.i = i;
@@ -217,8 +223,10 @@
     });
     /* Calls visit(point) for all points in the buckets around (x, y), at least those within the radius r */
     const around = (x, y, r, visit) => {
-      for (let j = ((y - r) / BUCKET) | 0; j <= (((y + r) / BUCKET) | 0); j++) {
-        for (let i = ((x - r) / BUCKET) | 0; i <= (((x + r) / BUCKET) | 0); i++) {
+      const last = Math.min(cols - 1, Math.floor((x + r) / BUCKET));
+      const lastRow = Math.min(rows - 1, Math.floor((y + r) / BUCKET));
+      for (let j = Math.max(0, Math.floor((y - r) / BUCKET)); j <= lastRow; j++) {
+        for (let i = Math.max(0, Math.floor((x - r) / BUCKET)); i <= last; i++) {
           for (const p of buckets.get(j * cols + i) || []) {
             visit(p);
           }
@@ -238,6 +246,17 @@
       });
       return best;
     };
+    return { around, nearest };
+  }
+
+  /* Connects crossings to grids. Returns the two best ones as {n, H, points}: number of crossings that fit
+     (49 at most), homography from grid to image coordinates, and the crossings as [[i, j], [x, y], point]. */
+  function grids(img, w, h) {
+    const { points: candidates, directions, brightness } = crossings(img, w, h);
+    const points = candidates.map((p) => ({ ...p, th: directions(p) })).filter((p) => p.th);
+    const size = Math.max(w, h);
+
+    const { around, nearest } = neighborhood(points, w, h);
 
     /* Which of the four squares around p are the bright ones? 1: those in the directions a + b and -a - b,
        -1: the other two, 0: unknown. a, b: steps to the neighboring crossings.
@@ -489,7 +508,16 @@
     if (!H) {
       return corners;
     }
-    const { points } = crossings(img, w, h);
+    const { points, directions } = crossings(img, w, h);
+    const { nearest } = neighborhood(points, w, h);
+    // Is a point really a crossing? Only checked for the few that are near an expected one
+    const checked = new Map();
+    const isCrossing = (p) => {
+      if (!checked.has(p)) {
+        checked.set(p, !!directions(p));
+      }
+      return checked.get(p);
+    };
     let best = corners;
     // Allowed distance between expected and real crossing as a fraction of a square, stricter in each round
     for (const tolerance of [0.3, 0.15, 0.1]) {
@@ -499,18 +527,10 @@
         for (let i = 1; i < 8; i++) {
           const c = project(H, i, j);
           const width = Math.min(distance(project(H, i + 1, j), c), distance(project(H, i, j + 1), c));
-          let nearest = null;
-          let nearestDistance = tolerance * width;
-          for (const p of points) {
-            const d = Math.hypot(p.x - c[0], p.y - c[1]);
-            if (d < nearestDistance) {
-              nearestDistance = d;
-              nearest = p;
-            }
-          }
-          if (nearest) {
+          const p = nearest(c[0], c[1], tolerance * width, isCrossing);
+          if (p) {
             src.push([i, j]);
-            dst.push([nearest.x, nearest.y]);
+            dst.push([p.x, p.y]);
           }
         }
       }

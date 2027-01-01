@@ -33,6 +33,9 @@
               Positive means: explains the image better than "nothing has changed". */
 (function (root) {
   const ChessLib = root.Chess || (typeof require !== 'undefined' ? require('./chess.js').Chess : null);
+  // Faster versions of some loops, or null: then the ones in here are used, which give the same results.
+  // Pages do not load them, only the workers.
+  const Kernels = root.Kernels || (typeof require !== 'undefined' ? require('./kernels.js') : null);
   const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
   /* ---- Model of the pieces ---- */
@@ -49,6 +52,11 @@
     [-0.13, 0.13],
     [0.13, -0.13],
     [-0.13, -0.13],
+  ];
+  /* Center of a piece in board coordinates */
+  const standingAt = (square, placement) => [
+    (square % 8) + 0.5 + OFF[placement][0],
+    (square >> 3) + 0.5 + OFF[placement][1],
   ];
   // Height of each kind of piece in squares. calibrate() finds a common factor (hs) for the real set.
   const HEIGHT = { p: 0.95, r: 1.15, n: 1.25, b: 1.4, q: 1.55, k: 1.8 };
@@ -107,6 +115,9 @@
   const SEPARATION = 0.95;
   const UNDERPROMOTION = 2; // penalty for promoting to another piece than a queen
 
+  // Cells per row and column of the grid in which align() compares the brightness
+  const GRID = 12;
+
   // Value in Vision.since: the background at this pixel has never been seen
   const UNKNOWN = 65535;
 
@@ -121,6 +132,29 @@
   const squareName = (s) => 'abcdefgh'[s % 8] + ((s >> 3) + 1);
   const squareIndex = (name) => (name.charCodeAt(1) - 49) * 8 + name.charCodeAt(0) - 97;
   const isWhite = (piece) => piece !== piece.toLowerCase();
+  const KIND = {
+    P: 'p',
+    R: 'r',
+    N: 'n',
+    B: 'b',
+    Q: 'q',
+    K: 'k',
+    p: 'p',
+    r: 'r',
+    n: 'n',
+    b: 'b',
+    q: 'q',
+    k: 'k',
+  };
+  /* Label of a piece on square s, see the top of the file */
+  const labelOf = (piece, s) => (s + 1) | (piece !== KIND[piece] ? 128 : 0);
+
+  // Points on each ring of the profile, and for all rings their offsets from the center of the piece
+  const RING = 12;
+  const ringOffsets = (direction) =>
+    PROFILE.flatMap(([, r]) => Array.from({ length: RING }, (_, i) => r * direction((i * Math.PI) / 6)));
+  const RING_X = ringOffsets(Math.cos);
+  const RING_Y = ringOffsets(Math.sin);
 
   /* Solves the linear equations A x = b (Gauss-Jordan with pivoting), null if there is no unique solution */
   function solve(A, b) {
@@ -165,24 +199,6 @@
     return h && [...h, 1];
   }
 
-  /* Convex hull of 2D points (monotone chain) */
-  function hull(points) {
-    points = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const half = (list) => {
-      const chain = [];
-      for (const p of list) {
-        while (chain.length > 1 && cross(chain[chain.length - 2], chain[chain.length - 1], p) <= 0) {
-          chain.pop();
-        }
-        chain.push(p);
-      }
-      chain.pop();
-      return chain;
-    };
-    return half(points).concat(half(points.reverse()));
-  }
-
   /* Upper median. Sorts the given array in place. */
   const median = (a) => {
     if (!a.length) {
@@ -191,6 +207,80 @@
     a.sort((x, y) => x - y);
     return a[a.length >> 1];
   };
+
+  /* The same for the n numbers in `list` from index `start` on, without sorting all of them (quickselect) */
+  function medianOf(list, start, n) {
+    const middle = start + (n >> 1);
+    let low = start;
+    let high = start + n - 1;
+    while (low < high) {
+      const pivot = list[(low + high) >> 1];
+      let i = low;
+      let j = high;
+      while (i <= j) {
+        while (list[i] < pivot) {
+          i++;
+        }
+        while (list[j] > pivot) {
+          j--;
+        }
+        if (i <= j) {
+          const value = list[i];
+          list[i++] = list[j];
+          list[j--] = value;
+        }
+      }
+      if (middle <= j) {
+        high = j;
+      } else if (middle >= i) {
+        low = i;
+      } else {
+        break;
+      }
+    }
+    return list[middle];
+  }
+
+  /* All legal moves of a position (chess.js with verbose output). To write the SAN of a move, chess.js needs
+     the list of all moves, and by default it generates this list again for every move. */
+  function legalMoves(fen) {
+    const chess = new ChessLib(fen);
+    const list = chess._moves();
+    const generate = chess._moves;
+    // While the SAN is written, moves are made and taken back: then the list is a different one
+    chess._moves = (options) => (chess._history.length ? generate.call(chess, options) : list);
+    return chess.moves({ verbose: true });
+  }
+
+  /* Table of the squared distance to `mean` for each of the three channels and every value of a byte, divided
+     by twice the variance: the entry for the value v of channel c is at c * 256 + v. Divisions are slow, and
+     most of the time goes into comparing colors. `constant` is added to every entry. */
+  function distanceTable(mean, variance, constant = [0, 0, 0]) {
+    const table = new Float64Array(3 * 256);
+    for (let c = 0; c < 3; c++) {
+      for (let value = 0; value < 256; value++) {
+        const d = value - mean[c];
+        table[c * 256 + value] = (d * d) / (2 * variance[c]) + constant[c];
+      }
+    }
+    return table;
+  }
+
+  /* Such a table for a color class of classStats(), with the variance multiplied by `widen` and the constant
+     of the normal distribution: the sum for all channels is the negative log-likelihood */
+  function classTable({ m, v }, widen) {
+    const variance = v.map((value) => value * widen + 80);
+    return distanceTable(
+      m,
+      variance,
+      variance.map((value) => 0.5 * Math.log(value)),
+    );
+  }
+
+  /* The same for the difference of two colors, the entry for the difference d is at d + 255 */
+  function differenceTable(variance, constant = 0) {
+    return Float64Array.from({ length: 511 }, (_, i) => ((i - 255) * (i - 255)) / (2 * variance) + constant);
+  }
 
   /* Sorts the four board corners counterclockwise as seen in the image */
   function sortCorners(corners) {
@@ -254,6 +344,227 @@
     return Math.max(18, Math.min(NMAX, 2 * (1.48 * (m + 0.5)) ** 2 + 10));
   }
 
+  /* Squares from far to near for a camera pose (from geometry) */
+  function paintOrder({ cam }) {
+    const distance = Array.from({ length: 64 }, (_, s) =>
+      Math.hypot((s % 8) + 0.5 - cam[0], (s >> 3) + 0.5 - cam[1]),
+    );
+    return Array.from({ length: 64 }, (_, s) => s).sort((p, q) => distance[q] - distance[p]);
+  }
+
+  /* Color statistics from sums per class: for each class 0..4 the number of pixels, the sums of red, green
+     and blue, and the sums of their squares. See classStats(). */
+  function statsOf(sums) {
+    return Array.from({ length: 5 }, (_, k) => {
+      const [n, ...rest] = sums.subarray(k * 7, k * 7 + 7);
+      const m = rest.slice(0, 3).map((sum) => sum / (n || 1));
+      return { n, m, v: rest.slice(3).map((sum, c) => sum / (n || 1) - m[c] ** 2 + 60) };
+    });
+  }
+
+  /* Finds the pixels of convex polygons, row by row. Calibrating needs more than 10000 polygons, so this
+     creates no objects. Call edge() for all edges and then close(). After that the pixels first[y]..last[y]
+     (indices in the image) of the rows top..bottom belong to the polygon. */
+  class PolygonRows {
+    constructor(w, h) {
+      this.w = w;
+      this.h = h;
+      this.first = new Int32Array(h);
+      this.last = new Int32Array(h);
+      this.top = 0;
+      this.bottom = -1;
+      // Of the polygon that is not closed yet: first and last row, x of the left and the right edge per row
+      this.y0 = h;
+      this.y1 = -1;
+      this.left = new Float64Array(h).fill(Infinity);
+      this.right = new Float64Array(h).fill(-Infinity);
+    }
+
+    edge(ax, ay, bx, by) {
+      const { left, right } = this;
+      const y0 = Math.max(0, Math.ceil(Math.min(ay, by)));
+      const y1 = Math.min(this.h, Math.ceil(Math.max(ay, by))) - 1;
+      if (y0 > y1) {
+        return;
+      }
+      for (let y = y0; y <= y1; y++) {
+        const x = ax + ((y - ay) * (bx - ax)) / (by - ay);
+        if (x < left[y]) {
+          left[y] = x;
+        }
+        if (x > right[y]) {
+          right[y] = x;
+        }
+      }
+      this.y0 = Math.min(this.y0, y0);
+      this.y1 = Math.max(this.y1, y1);
+    }
+
+    close() {
+      const { w, left, right } = this;
+      for (let y = this.y0; y <= this.y1; y++) {
+        this.first[y] = y * w + Math.min(w, Math.max(0, Math.ceil(left[y])));
+        this.last[y] = y * w + Math.max(-1, Math.min(w - 1, Math.floor(right[y])));
+        left[y] = Infinity;
+        right[y] = -Infinity;
+      }
+      this.top = this.y0;
+      this.bottom = this.y1;
+      this.y0 = this.h;
+      this.y1 = -1;
+    }
+
+    /* Sets all pixels of the polygon to `value` */
+    paint(image, value) {
+      for (let y = this.top; y <= this.bottom; y++) {
+        const end = this.last[y];
+        for (let p = this.first[y]; p <= end; p++) {
+          image[p] = value;
+        }
+      }
+    }
+  }
+
+  /* The loops of Vision.align() over all pixels. kernels.js has a faster version of this class.
+       old          the previous image
+       bg, since    see Vision, k: number of the new step
+       labels       label image of the previous step
+       roi          the pixels that count
+       grid, cell   cells per row and column for the brightness, and their size in pixels */
+  class Aligner {
+    constructor({ old, bg, since, labels, k, roi, w, h, grid, cell }) {
+      Object.assign(this, { roi, w, h, grid, cell });
+      // The empty parts of the board never change, so they are the anchor for the brightness. Comparing only
+      // with the previous image would let the brightness drift during a game.
+      this.base = old.slice();
+      for (const p of roi) {
+        if (since[p] < k && !labels[p]) {
+          for (let q = p * 3; q < p * 3 + 3; q++) {
+            this.base[q] = bg[q];
+          }
+        }
+      }
+    }
+
+    /* Sets the new image for the methods below */
+    use(image) {
+      this.img = image;
+    }
+
+    /* Calls visit(pixel, x, y, index of this color in base, index in the new image) for every step-th pixel.
+       The new image is shifted by (dx, dy), pixels outside of it are left out. */
+    each(step, dx, dy, visit) {
+      const { roi, w, h } = this;
+      for (let i = 0; i < roi.length; i += step) {
+        const p = roi[i];
+        const px = p % w;
+        const py = (p / w) | 0;
+        const x = px + dx;
+        const y = py + dy;
+        if (x >= 0 && y >= 0 && x < w && y < h) {
+          visit(px, py, p * 3, (y * w + x) * 3);
+        }
+      }
+    }
+
+    /* Mean absolute difference (red + green, limited per pixel) for the image shifted by (dx, dy). If it is
+       not below `limit`, the result may be Infinity. */
+    difference(dx, dy, limit) {
+      const { base, img } = this;
+      let sum = 0;
+      let n = 0;
+      this.each(7, dx, dy, (x, y, p, q) => {
+        sum += Math.min(60, Math.abs(base[p] - img[q]) + Math.abs(base[p + 1] - img[q + 1]));
+        n++;
+      });
+      return sum / n >= limit ? Infinity : sum / n;
+    }
+
+    /* Maps the image back with the homography H: then it shows at (x, y) what was at H (x, y) before */
+    warp(H) {
+      const { roi, img, w, h } = this;
+      const warped = new Uint8ClampedArray(img.length);
+      for (let i = 0; i < roi.length; i++) {
+        const p = roi[i];
+        const x = p % w;
+        const y = (p / w) | 0;
+        const d = H[6] * x + H[7] * y + 1;
+        const X = Math.max(0, Math.min(w - 1.01, (H[0] * x + H[1] * y + H[2]) / d));
+        const Y = Math.max(0, Math.min(h - 1.01, (H[3] * x + H[4] * y + H[5]) / d));
+        // Bilinear interpolation
+        const u = X | 0;
+        const v = Y | 0;
+        const a = X - u;
+        const b = Y - v;
+        const q = (v * w + u) * 3;
+        const r = q + w * 3;
+        for (let c = 0; c < 3; c++) {
+          warped[p * 3 + c] =
+            (img[q + c] * (1 - a) + img[q + 3 + c] * a) * (1 - b) +
+            (img[r + c] * (1 - a) + img[r + 3 + c] * a) * b;
+        }
+      }
+      this.img = warped;
+    }
+
+    /* Compares brightness and colors with the image shifted by (dx, dy). Returns
+         cells  for every cell of the grid the median of new / old, NaN if there are not enough pixels
+         casts  the medians of the color casts of red, green and blue, NaN if there are not enough pixels */
+    light(dx, dy) {
+      const { base, img, grid, cell, roi } = this;
+      const room = cell * Math.ceil(cell / 3); // for the ratios of one cell
+      const ratios = new Float64Array(grid * grid * room);
+      const counts = new Int32Array(grid * grid);
+      this.each(3, dx, dy, (x, y, p, q) => {
+        const u = base[p] + base[p + 1] + base[p + 2];
+        const v = img[q] + img[q + 1] + img[q + 2];
+        // Almost black or overexposed pixels say nothing about the ratio
+        if (u > 60 && v > 10 && u < 740 && v < 750) {
+          const j = ((y / cell) | 0) * grid + ((x / cell) | 0);
+          ratios[j * room + counts[j]++] = v / u;
+        }
+      });
+      const casts = [0, 1, 2].map(() => new Float64Array(Math.ceil(roi.length / 9)));
+      let n = 0;
+      this.each(9, dx, dy, (x, y, p, q) => {
+        const u = base[p] + base[p + 1] + base[p + 2];
+        const v = img[q] + img[q + 1] + img[q + 2];
+        if (u > 120 && v > 60 && u < 700 && v < 720) {
+          for (let c = 0; c < 3; c++) {
+            casts[c][n] = (((img[q + c] + 1) / v) * u) / (base[p + c] + 1);
+          }
+          n++;
+        }
+      });
+      return {
+        cells: Array.from(counts, (count, j) => (count > 25 ? medianOf(ratios, j * room, count) : NaN)),
+        casts: casts.map((list) => (n > 200 ? medianOf(list, 0, n) : NaN)),
+      };
+    }
+
+    /* The result: the image shifted by (dx, dy), with the gains (logarithms) and the color factors wb
+       applied. across: gains for every row of cells and every x. rows: for every y the row of cells above and
+       the distance to it, in cells */
+    apply(dx, dy, across, rows, wb) {
+      const { roi, img, w, h } = this;
+      const out = new Uint8ClampedArray(img.length);
+      for (let i = 0; i < roi.length; i++) {
+        const p = roi[i];
+        const px = p % w;
+        const py = (p / w) | 0;
+        const [above, a] = rows[py];
+        const x = Math.min(w - 1, Math.max(0, px + dx));
+        const y = Math.min(h - 1, Math.max(0, py + dy));
+        const q = (y * w + x) * 3;
+        const gain = Math.exp(-(across[above * w + px] * (1 - a) + across[(above + 1) * w + px] * a));
+        out[p * 3] = img[q] * gain * wb[0];
+        out[p * 3 + 1] = img[q + 1] * gain * wb[1];
+        out[p * 3 + 2] = img[q + 2] * gain * wb[2];
+      }
+      return out;
+    }
+  }
+
   class Vision {
     /* w, h: size of the images in pixels
        o.z:      zoom, how much the image is enlarged compared with the full camera image
@@ -275,8 +586,9 @@
          fen, board  the position, as FEN and as an array (see boardOf)
          placements  index into OFF per square: where exactly the piece stands on its square
          labels      label image of the position
-         visible     label image of what was last visible, only set if a hand covered part of the board
-         outdated    positions in g.roi where `visible` differs from the labels of the position
+         outdated    only set if a hand covered part of the board: positions in g.roi where the image still
+                     shows something older than this position
+         outdatedLabels  the labels of what it shows there
          score       sum of the scores of all moves
          path        last move, linked to the ones before: {san, from, to, own: its score, prev}
        A candidate is a hypothesis plus one move, see plan(). */
@@ -292,12 +604,30 @@
       this.stampId = 0;
       this.maskStamp = new Uint32Array(w * h);
       this.maskId = 0;
+      // Label images and lists of pixels that are used again and again, see layersOf() and touched()
+      this.layers = { hyp: null, images: [0, 1, 2].map(() => new Uint8Array(w * h)) };
+      this.restLabels = new Uint8Array(w * h);
+      this.touchedList = new Int32Array(w * h);
       this.scratchLabels = new Uint8Array(w * h);
+      this.moves = new Map(); // legal moves by FEN, see movesOf()
+      this.labelPool = []; // label images of the open positions, used again for every step
+      this.rows = new PolygonRows(w, h);
+      // Points of the rings of a piece in the image, and for each pair of neighboring rings the order of the
+      // points from left to right, see ringHull()
+      this.ringX = new Float64Array(RING * PROFILE.length);
+      this.ringY = new Float64Array(RING * PROFILE.length);
+      this.ringOrder = PROFILE.slice(1).map((_, i) =>
+        Int32Array.from({ length: 2 * RING }, (_, j) => i * RING + j),
+      );
+      this.chain = new Int32Array(2 * RING);
     }
 
     /* Camera image (RGBA) to a slightly smoothed RGB image (kernel 1 2 1 in both directions) */
     prep(rgba) {
       const { w, h } = this;
+      if (Vision.kernels) {
+        return Vision.kernels.prep(rgba, w, h);
+      }
       const n = w * h;
       const out = new Uint8ClampedArray(n * 3);
       const rows = new Uint16Array(n * 3);
@@ -331,6 +661,7 @@
        hs:      factor for the height of the pieces, only passed on
        Returns null or
          P(X, Y, Z)  image point of a board point
+         model       the same as numbers, together with the outline of the pieces
          cam         position of the camera in board coordinates
          elev        angle of the camera above the board in degrees, 90 = straight from above
          skew        0 if the corners fit to a square board seen with this focal length, larger otherwise */
@@ -368,10 +699,14 @@
           cy + (F * (a[1] * X + b[1] * Y + r[1] * Z + t[1])) / d,
         ];
       };
+      // The same numbers for the WebAssembly version of pieceOutline(), see Model in kernels.c
+      const axes = [0, 1, 2].flatMap((i) => [a[i], b[i], r[i], t[i]]);
+      const model = [...axes, F, cx, cy, ...PROFILE.map(([z]) => z), ...RING_X, ...RING_Y];
       const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
       const cam = [-dot(a, t), -dot(b, t), -dot(r, t)];
       return {
         P,
+        model: Float64Array.from(model),
         cam,
         hs,
         rot,
@@ -380,31 +715,56 @@
       };
     }
 
-    /* Calls callback(pixel index) for every pixel inside a convex polygon of image points */
-    fillPoly(poly, callback) {
-      const { w, h } = this;
-      let y0 = Infinity;
-      let y1 = -Infinity;
-      for (const p of poly) {
-        y0 = Math.min(y0, p[1]);
-        y1 = Math.max(y1, p[1]);
+    /* Convex hull (monotone chain) around the rings i and i + 1 of a piece, the result is in this.rows */
+    ringHull(i) {
+      const { ringX: X, ringY: Y, chain, rows } = this;
+      // Sort from left to right. Start with the order of the piece before, it is nearly the same.
+      const order = this.ringOrder[i];
+      for (let j = 1; j < order.length; j++) {
+        const p = order[j];
+        let k = j - 1;
+        while (k >= 0 && (X[order[k]] > X[p] || (X[order[k]] === X[p] && Y[order[k]] > Y[p]))) {
+          order[k + 1] = order[k];
+          k--;
+        }
+        order[k + 1] = p;
       }
-      for (let y = Math.max(0, Math.ceil(y0)); y <= Math.min(h - 1, Math.floor(y1)); y++) {
-        let left = Infinity;
-        let right = -Infinity;
-        for (let i = 0; i < poly.length; i++) {
-          const a = poly[i];
-          const b = poly[(i + 1) % poly.length];
-          if (a[1] <= y !== b[1] <= y) {
-            const x = a[0] + ((y - a[1]) * (b[0] - a[0])) / (b[1] - a[1]);
-            left = Math.min(left, x);
-            right = Math.max(right, x);
+      // One half from left to right, the other one back
+      for (let half = 0; half < 2; half++) {
+        let n = 0;
+        for (let j = 0; j < order.length; j++) {
+          const p = order[half ? order.length - 1 - j : j];
+          while (n > 1) {
+            const a = chain[n - 2];
+            const b = chain[n - 1];
+            if ((X[b] - X[a]) * (Y[p] - Y[a]) - (Y[b] - Y[a]) * (X[p] - X[a]) > 0) {
+              break;
+            }
+            n--;
           }
+          chain[n++] = p;
         }
-        const end = y * w + Math.min(w - 1, Math.floor(right));
-        for (let p = y * w + Math.max(0, Math.ceil(left)); p <= end; p++) {
-          callback(p);
+        for (let j = 1; j < n; j++) {
+          rows.edge(X[chain[j - 1]], Y[chain[j - 1]], X[chain[j]], Y[chain[j]]);
         }
+      }
+      rows.close();
+    }
+
+    /* Outline of a piece in the camera pose geo (from geometry): the union of the hulls around neighboring
+       rings of the profile. Calls part() for each of them, with its pixels in this.rows. They overlap. */
+    pieceOutline(geo, kind, square, placement, part) {
+      const { ringX, ringY } = this;
+      const [x, y] = standingAt(square, placement);
+      const height = HEIGHT[kind] * geo.hs;
+      for (let i = 0; i < ringX.length; i++) {
+        const point = geo.P(x + RING_X[i], y + RING_Y[i], PROFILE[(i / RING) | 0][0] * height);
+        ringX[i] = point[0];
+        ringY[i] = point[1];
+      }
+      for (let i = 0; i + 1 < PROFILE.length; i++) {
+        this.ringHull(i);
+        part();
       }
     }
 
@@ -415,96 +775,70 @@
          frame(kind, square, pl) position, tilt and width of the piece in the image
          pa, ka                  area of a pawn (average) and of the largest king in pixels
          order                   squares from far to near, for painting with occlusion
+         depth                   position of a square in order, a larger one is nearer
          roi                     indices of all pixels that can show the board or a piece
          at                      per pixel: its position in roi or -1
-       With `draft` only ground, mask, order and roi are filled. That is all render() and classStats() need, and
-       several times faster, because most masks are never computed. */
+       With `draft` only ground, mask, order and roi are filled: enough for render() and classStats(). */
     build(geo, draft) {
-      const { w, h } = this;
+      const { w, h, rows } = this;
       const g = { ...geo, masks: {} };
       const ground = new Uint8Array(w * h);
       for (let s = 0; s < 64; s++) {
         const x = s % 8;
         const y = s >> 3;
-        this.fillPoly(
-          [
-            [x, y],
-            [x + 1, y],
-            [x + 1, y + 1],
-            [x, y + 1],
-          ].map((p) => g.P(p[0], p[1], 0)),
-          (i) => (ground[i] = (x + y) % 2 ? 1 : 2),
-        );
+        const a = g.P(x, y, 0);
+        const b = g.P(x + 1, y, 0);
+        const c = g.P(x + 1, y + 1, 0);
+        const d = g.P(x, y + 1, 0);
+        rows.edge(a[0], a[1], b[0], b[1]);
+        rows.edge(b[0], b[1], c[0], c[1]);
+        rows.edge(c[0], c[1], d[0], d[1]);
+        rows.edge(d[0], d[1], a[0], a[1]);
+        rows.close();
+        rows.paint(ground, (x + y) % 2 ? 1 : 2);
       }
       g.ground = ground;
 
-      // Calls callback(pixel index), for some pixels twice. The outline of a piece is the union of the hulls around neighboring rings of the profile
-      const pieceOutline = (kind, square, placement, callback) => {
-        const x = (square % 8) + 0.5 + OFF[placement][0];
-        const y = (square >> 3) + 0.5 + OFF[placement][1];
-        const height = HEIGHT[kind] * g.hs;
-        const rings = PROFILE.map(([z, r]) =>
-          Array.from({ length: 12 }, (_, i) =>
-            g.P(x + r * Math.cos((i * Math.PI) / 6), y + r * Math.sin((i * Math.PI) / 6), z * height),
-          ),
-        );
-        for (let i = 1; i < rings.length; i++) {
-          this.fillPoly(hull(rings[i - 1].concat(rings[i])), callback);
-        }
-      };
+      g.order = paintOrder(g);
+      g.depth = new Uint8Array(64);
+      g.order.forEach((s, i) => (g.depth[s] = i));
+
+      const pixels = new Int32Array(w * h);
       const pieceMask = (kind, square, placement) => {
-        const out = [];
+        const { maskStamp } = this;
         const id = ++this.maskId;
-        pieceOutline(kind, square, placement, (p) => {
-          if (this.maskStamp[p] !== id) {
-            this.maskStamp[p] = id;
-            out.push(p);
+        let n = 0;
+        this.pieceOutline(g, kind, square, placement, () => {
+          for (let y = rows.top; y <= rows.bottom; y++) {
+            const last = rows.last[y];
+            for (let p = rows.first[y]; p <= last; p++) {
+              if (maskStamp[p] !== id) {
+                maskStamp[p] = id;
+                pixels[n++] = p;
+              }
+            }
           }
         });
-        return Int32Array.from(out);
+        return pixels.slice(0, n);
       };
       // Masks are computed when they are needed
-      const cache = new Map();
-      g.mask = (kind, square, placement) => {
-        if (!placement && g.masks[kind]) {
-          return g.masks[kind][square];
-        }
-        const key = kind + square + '/' + placement;
-        let m = cache.get(key);
-        if (!m) {
-          cache.set(key, (m = pieceMask(kind, square, placement)));
-        }
-        return m;
-      };
-
-      /* Coordinate system of a piece in the image, used to transfer its look to another square:
-         b = foot point, d = vector from the foot to the top, l = length of d,
-         R = radius of the base in pixels, n = vector of the length R perpendicular to d */
-      g.frame = (kind, square, placement) => {
-        const x = (square % 8) + 0.5 + OFF[placement][0];
-        const y = (square >> 3) + 0.5 + OFF[placement][1];
-        const b = g.P(x, y, 0);
-        const top = g.P(x, y, HEIGHT[kind] * g.hs);
-        const u = g.P(x + 0.3, y, 0);
-        const v = g.P(x, y + 0.3, 0);
-        const R = (Math.hypot(u[0] - b[0], u[1] - b[1]) + Math.hypot(v[0] - b[0], v[1] - b[1])) / 2;
-        const d = [top[0] - b[0], top[1] - b[1]];
-        const l = Math.hypot(d[0], d[1]);
-        return { b, d, l, R, n: l > 1 ? [(-d[1] / l) * R, (d[0] / l) * R] : [R, 0] };
-      };
-
+      const cache = {};
       for (const kind in HEIGHT) {
-        if (!draft) {
-          g.masks[kind] = Array.from({ length: 64 }, (_, s) => pieceMask(kind, s, 0));
-        }
+        cache[kind] = new Array(64 * OFF.length).fill(null);
       }
-      const distance = (s) => Math.hypot((s % 8) + 0.5 - g.cam[0], (s >> 3) + 0.5 - g.cam[1]);
-      g.order = Array.from({ length: 64 }, (_, s) => s).sort((p, q) => distance(q) - distance(p));
+      g.mask = (kind, square, placement) => {
+        const list = cache[kind];
+        const i = square * OFF.length + placement;
+        return list[i] || (list[i] = pieceMask(kind, square, placement));
+      };
+      const centered = (kind) => Array.from({ length: 64 }, (_, s) => g.mask(kind, s, 0));
 
       // Everything that a king on any square would cover, plus the board itself
       const inRoi = ground.slice();
-      for (let s = 0; s < 64; s++) {
-        pieceOutline('k', s, 0, (p) => (inRoi[p] = 1));
+      for (const mask of centered('k')) {
+        for (let i = 0; i < mask.length; i++) {
+          inRoi[mask[i]] = 1;
+        }
       }
       const roi = new Int32Array(w * h);
       let size = 0;
@@ -517,6 +851,25 @@
       if (draft) {
         return g;
       }
+      for (const kind in HEIGHT) {
+        g.masks[kind] = centered(kind);
+      }
+
+      /* Coordinate system of a piece in the image, used to transfer its look to another square:
+         b = foot point, d = vector from the foot to the top, l = length of d,
+         R = radius of the base in pixels, n = vector of the length R perpendicular to d */
+      g.frame = (kind, square, placement) => {
+        const [x, y] = standingAt(square, placement);
+        const b = g.P(x, y, 0);
+        const top = g.P(x, y, HEIGHT[kind] * g.hs);
+        const u = g.P(x + 0.3, y, 0);
+        const v = g.P(x, y + 0.3, 0);
+        const R = (Math.hypot(u[0] - b[0], u[1] - b[1]) + Math.hypot(v[0] - b[0], v[1] - b[1])) / 2;
+        const d = [top[0] - b[0], top[1] - b[1]];
+        const l = Math.hypot(d[0], d[1]);
+        return { b, d, l, R, n: l > 1 ? [(-d[1] / l) * R, (d[0] / l) * R] : [R, 0] };
+      };
+
       g.pa = Math.max(1, g.masks.p.reduce((sum, m) => sum + m.length, 0) / 64);
       g.ka = Math.max(...g.masks.k.map((m) => m.length));
       g.at = new Int32Array(w * h).fill(-1);
@@ -538,9 +891,8 @@
         if (!piece) {
           continue;
         }
-        const kind = piece.toLowerCase();
-        const label = (s + 1) | (piece !== kind ? 128 : 0);
-        const mask = g.mask(kind, s, placements ? placements[s] : 0);
+        const label = labelOf(piece, s);
+        const mask = g.mask(KIND[piece], s, placements ? placements[s] : 0);
         for (let i = 0; i < mask.length; i++) {
           labels[mask[i]] = label;
         }
@@ -551,7 +903,6 @@
     /* Color statistics per class (index 1..4, see the top of the file) for a label image:
        n = number of pixels, m = mean RGB, v = variance per channel (+60, so that it never gets too small) */
     classStats(g, labels, img) {
-      // Calibrating runs this dozens of times, so the sums are in one flat array: n, 3 sums, 3 sums of squares
       const { roi, ground } = g;
       const sums = new Float64Array(5 * 7);
       for (let i = 0; i < roi.length; i++) {
@@ -573,18 +924,25 @@
         sums[o + 5] += green * green;
         sums[o + 6] += blue * blue;
       }
-      const S = Array.from({ length: 5 }, (_, k) => ({
-        n: sums[k * 7],
-        m: [...sums.subarray(k * 7 + 1, k * 7 + 4)],
-        v: [...sums.subarray(k * 7 + 4, k * 7 + 7)],
-      }));
-      for (const s of S) {
-        for (let c = 0; c < 3; c++) {
-          s.m[c] /= s.n || 1;
-          s.v[c] = s.v[c] / (s.n || 1) - s.m[c] ** 2 + 60;
-        }
+      return statsOf(sums);
+    }
+
+    /* Prepares to compare an image of the position `board` with many camera poses. Returns a function that
+       gives the color statistics (see classStats) for a pose from geometry(). */
+    poseStats(img, board) {
+      if (!Vision.kernels) {
+        return (geo) => {
+          const g = this.build(geo, true);
+          return this.classStats(g, this.render(g, board, null, this.scratchLabels), img);
+        };
       }
-      return S;
+      const sumsFor = Vision.kernels.poseStats(img, this.w, this.h);
+      return (geo) => {
+        const pieces = paintOrder(geo)
+          .filter((s) => board[s])
+          .map((s) => [s, isWhite(board[s]) ? 3 : 4, HEIGHT[KIND[board[s]]] * geo.hs]);
+        return statsOf(sumsFor(geo.model, pieces, HEIGHT.k * geo.hs));
+      };
     }
 
     /* Finds orientation, focal length and height of the pieces for an image of a known position: the areas
@@ -598,14 +956,13 @@
       const sorted = sortCorners(corners);
       const board = boardOf(fen);
       const results = [];
-      const test = (rot, f, hs, draft = true) => {
+      const statsFor = this.poseStats(img, board);
+      const test = (rot, f, hs) => {
         const geo = this.geometry(sorted, rot, f, hs);
         if (!geo || geo.cam[2] <= 0) {
-          return null;
+          return;
         }
-        const g = this.build(geo, draft);
-        const labels = this.render(g, board);
-        const S = this.classStats(g, labels, img);
+        const S = statsFor(geo);
         // Average log standard deviation of the colors, plus penalties for an impossible perspective and
         // for white being darker than black (which means that the board is turned)
         let cost = 0;
@@ -624,8 +981,7 @@
           (brightness(1) < brightness(2) ? 5 : 0);
         // With wrong outlines the colors of the pieces mix with those of the squares, so both sides look alike
         const separation = Math.max(1, brightness(3) - brightness(4));
-        results.push({ cost, separation, rot, f, hs });
-        return { cost, g, S, labels, rot, f, hs };
+        results.push({ cost, separation, rot, f, hs, geo, S });
       };
       const lowestCost = (list) => list.reduce((a, b) => (b.cost < a.cost ? b : a));
       for (let rot = 0; rot < 4; rot++) {
@@ -634,10 +990,10 @@
       if (!results.length) {
         return null;
       }
-      const { rot, f: startF, hs: startHs } = lowestCost(results);
+      const { cost, rot, geo, S: stats } = lowestCost(results);
       if (quick) {
-        const best = test(rot, startF, startHs);
-        return { cost: best.cost, rot: best.rot, ...this.judge(best, img) };
+        const g = this.build(geo, true);
+        return { cost, rot, ...this.judge(g, stats, this.render(g, board), img) };
       }
       // Coarse search over focal length and height, then a finer one around the best values
       const choose = () => {
@@ -661,29 +1017,31 @@
           test(rot, f * df, hs + dh);
         }
       }
-      const chosen = choose();
-      const best = test(rot, chosen.f, chosen.hs, false);
+      const best = choose();
       const S = best.S;
+      const g = this.build(best.geo);
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
-      this.g = best.g;
+      this.g = g;
+      this.layers.hyp = null; // painted for the old camera position
       this.S = S;
       this.refCorners = sorted;
       this.info = {
-        elev: best.g.elev,
+        elev: g.elev,
         rot,
         f: best.f,
         hs: best.hs,
         cost: best.cost,
-        ...this.judge(best, img),
+        ...this.judge(g, S, this.render(g, board), img),
         contrast: brightness(2) - brightness(4),
       };
       return this.info;
     }
 
-    /* Do the colors of a calibration {g, S, labels} fit the position?
+    /* Do the colors of a calibration fit the position? g: from build(), S: color statistics, labels: of the
+       position. Returns
          ok     white and black pieces, and light and dark squares, are clearly different
          empty  the pieces of both sides are missing, then it is never ok */
-    judge({ g, S, labels }, img) {
+    judge(g, S, labels, img) {
       const brightness = (k) => (S[k].m[0] + S[k].m[1] + S[k].m[2]) / 3;
       const colorsFit = brightness(3) - brightness(4) > 25 && brightness(1) - brightness(2) > 15;
       const shares = this.patternVisible(g, labels, img);
@@ -696,19 +1054,23 @@
        and dark squares alternate everywhere. Returns one value per side, without sides that have fewer than
        three pieces on light or on dark squares. */
     patternVisible(g, labels, img) {
-      const newSum = () => ({ sum: 0, n: 0, squares: new Set() });
+      const newSum = () => ({ sum: 0, n: 0, squares: new Uint8Array(64) });
       const ground = [newSum(), newSum()]; // free squares: dark, light
       const pieces = [
         [newSum(), newSum()], // white pieces on dark, on light squares
         [newSum(), newSum()], // black pieces
       ];
+      // For every label and every kind of square the sum it belongs to
+      const target = Array.from({ length: 256 }, (_, label) => {
+        const square = (label & 127) - 1;
+        return label ? pieces[label & 128 ? 0 : 1][((square >> 3) + square) & 1] : null;
+      });
       for (const p of g.roi) {
         const label = labels[p];
         let s;
         if (label) {
-          const square = (label & 127) - 1;
-          s = pieces[label & 128 ? 0 : 1][((square >> 3) + square) & 1];
-          s.squares.add(square);
+          s = target[label];
+          s.squares[(label & 127) - 1] = 1;
         } else if (g.ground[p]) {
           s = ground[g.ground[p] === 1 ? 1 : 0];
         } else {
@@ -723,7 +1085,7 @@
         return [];
       }
       return pieces
-        .filter((side) => side.every((s) => s.squares.size >= 3))
+        .filter((side) => side.every((s) => s.squares.reduce((a, b) => a + b) >= 3))
         .map((side) => difference(side) / full);
     }
 
@@ -742,7 +1104,14 @@
         }
       }
       const gain = [0, 1, 2].map((c) => sums[c] / (sums[c + 3] || 1));
-      return after.map((value, i) => value * gain[i % 3]);
+      const table = new Uint8ClampedArray(3 * 256).map((_, i) => (i & 255) * gain[i >> 8]);
+      const out = new Uint8ClampedArray(after.length);
+      for (let i = 0; i < after.length; i += 3) {
+        out[i] = table[after[i]];
+        out[i + 1] = table[256 + after[i + 1]];
+        out[i + 2] = table[512 + after[i + 2]];
+      }
+      return out;
     }
 
     /* Compares the image of a calibration, which shows the position `fen`, with a later one:
@@ -755,6 +1124,7 @@
       // Small movements are normal while somebody takes off the pieces, begin() removes them in the same way
       const probe = Object.create(this);
       probe.since = new Uint16Array(w * h).fill(UNKNOWN);
+      probe.bg = before; // not used, because nothing of the background is known yet
       const matched = this.matchBrightness(before, after, labels);
       const aligned = probe.align({ img: before, beam: [{ fen }] }, matched, 0, labels);
       let free = 0;
@@ -827,35 +1197,30 @@
       const g = this.g;
       const S = this.S;
       const placements = new Uint8Array(64);
-      // Log-likelihood of the color of pixel p for class k, with the variance multiplied by widen
-      const classFit = (p, k, widen) => {
-        let l = 0;
-        for (let c = 0; c < 3; c++) {
-          const d = img[p * 3 + c] - S[k].m[c];
-          const v = S[k].v[c] * widen + 80;
-          l -= (d * d) / (2 * v) + 0.5 * Math.log(v);
-        }
-        return l;
-      };
+      // Log-likelihood of the color of pixel p, see distanceTable()
+      const fit = (table, p) =>
+        0 - table[img[p * 3]] - table[256 + img[p * 3 + 1]] - table[512 + img[p * 3 + 2]];
+      const pieceTable = [3, 4].map((k) => classTable(S[k], 1));
+      const groundTable = [1, 2].map((k) => classTable(S[k], 1.2));
+      const knownTable = differenceTable(250, 0.5 * Math.log(250));
       // The same for "shows the empty board", null if that is unknown
       const groundFit = (p) => {
         if (this.since[p] === 0) {
           let l = 0;
           for (let c = 0; c < 3; c++) {
-            const d = img[p * 3 + c] - this.bg[p * 3 + c];
-            l -= (d * d) / 500 + 0.5 * Math.log(250);
+            l -= knownTable[img[p * 3 + c] - this.bg[p * 3 + c] + 255];
           }
           return l;
         }
-        return g.ground[p] ? classFit(p, g.ground[p], 1.2) : null;
+        return g.ground[p] ? fit(groundTable[g.ground[p] - 1], p) : null;
       };
       for (const s of g.order) {
         const piece = board[s];
         if (!piece) {
           continue;
         }
-        const kind = piece.toLowerCase();
-        const k = piece !== kind ? 3 : 4;
+        const kind = KIND[piece];
+        const table = pieceTable[isWhite(piece) ? 0 : 1];
         const scores = OFF.map((_, placement) => {
           let sum = 0;
           for (const p of g.mask(kind, s, placement)) {
@@ -865,7 +1230,7 @@
             }
             const ground = groundFit(p);
             if (ground !== null) {
-              sum += Math.max(-3, Math.min(3, classFit(p, k, 1) - ground));
+              sum += Math.max(-3, Math.min(3, fit(table, p) - ground));
             }
           }
           return sum / g.pa;
@@ -890,47 +1255,32 @@
        prev: the previous step, k: number of the new step, labels: label image of prev if it is known */
     align(prev, img, k, labels) {
       const { w, h } = this;
-      const roi = this.g.roi;
-      const old = prev.img;
-      labels = labels || this.render(this.g, boardOf(prev.beam[0].fen), prev.beam[0].placements);
-      // The empty parts of the board never change, so they are the anchor for the brightness. Comparing only
-      // with the previous image would let the brightness drift during a game.
-      const base = old.slice();
-      for (const p of roi) {
-        if (this.since[p] < k && !labels[p]) {
-          const q = p * 3;
-          base[q] = this.bg[q];
-          base[q + 1] = this.bg[q + 1];
-          base[q + 2] = this.bg[q + 2];
-        }
-      }
+      labels =
+        labels || this.render(this.g, boardOf(prev.beam[0].fen), prev.beam[0].placements, this.scratchLabels);
+      const cell = Math.ceil(Math.max(w, h) / GRID);
+      const pixels = new (Vision.kernels || Vision).Aligner({
+        old: prev.img,
+        bg: this.bg,
+        since: this.since,
+        labels,
+        k,
+        roi: this.g.roi,
+        w,
+        h,
+        grid: GRID,
+        cell,
+      });
+      pixels.use(img);
 
-      // Mean absolute difference (red + green, limited per pixel) for an image that is shifted by (dx, dy)
-      const difference = (image, dx, dy, step) => {
-        let sum = 0;
-        let n = 0;
-        for (let i = 0; i < roi.length; i += step) {
-          const p = roi[i];
-          const x = (p % w) + dx;
-          const y = ((p / w) | 0) + dy;
-          if (x < 0 || y < 0 || x >= w || y >= h) {
-            continue;
-          }
-          const q = (y * w + x) * 3;
-          sum += Math.min(60, Math.abs(base[p * 3] - image[q]) + Math.abs(base[p * 3 + 1] - image[q + 1]));
-          n++;
-        }
-        return sum / n;
-      };
       // Finds the best shift, from coarse to fine. plan: list of [radius, step width] in pixels.
       // Returns [dx, dy, difference]. Not moving at all has a small advantage (0.97).
-      const findShift = (image, plan) => {
-        let best = [0, 0, difference(image, 0, 0, 7) * 0.97];
+      const findShift = (plan) => {
+        let best = [0, 0, pixels.difference(0, 0, Infinity) * 0.97];
         for (const [radius, step] of plan) {
           const center = best;
           for (let dy = -radius; dy <= radius; dy += step) {
             for (let dx = -radius; dx <= radius; dx += step) {
-              const d = difference(image, center[0] + dx, center[1] + dy, 7);
+              const d = pixels.difference(center[0] + dx, center[1] + dy, best[2]);
               if (d < best[2]) {
                 best = [center[0] + dx, center[1] + dy, d];
               }
@@ -939,12 +1289,11 @@
         }
         return best;
       };
-      let shift = findShift(img, [
+      let shift = findShift([
         [12, 4],
         [3, 2],
         [1, 1],
       ]);
-      let source = img;
       let move = Math.hypot(shift[0], shift[1]);
       let how = 'shift';
 
@@ -953,69 +1302,28 @@
       if (this.refine && this.refCorners && (shift[2] > 10 || shift[0] || shift[1])) {
         const from = this.refCorners.map((c) => [c[0] + shift[0], c[1] + shift[1]]);
         const to = this.refine(img, from);
-        if (to !== from) {
-          const H = homography(this.refCorners, to);
-          const warped = new Uint8ClampedArray(img.length);
-          if (H) {
-            for (let i = 0; i < roi.length; i++) {
-              const p = roi[i];
-              const x = p % w;
-              const y = (p / w) | 0;
-              const d = H[6] * x + H[7] * y + 1;
-              const X = Math.max(0, Math.min(w - 1.01, (H[0] * x + H[1] * y + H[2]) / d));
-              const Y = Math.max(0, Math.min(h - 1.01, (H[3] * x + H[4] * y + H[5]) / d));
-              // Bilinear interpolation
-              const u = X | 0;
-              const v = Y | 0;
-              const a = X - u;
-              const b = Y - v;
-              const q = (v * w + u) * 3;
-              for (let c = 0; c < 3; c++) {
-                warped[p * 3 + c] =
-                  (img[q + c] * (1 - a) + img[q + 3 + c] * a) * (1 - b) +
-                  (img[q + w * 3 + c] * (1 - a) + img[q + w * 3 + 3 + c] * a) * b;
-              }
-            }
-            const rest = findShift(warped, [[1, 1]]);
-            if (rest[2] < shift[2]) {
-              shift = rest;
-              source = warped;
-              how = 'grid';
-              move = Math.max(
-                ...to.map((t, i) => Math.hypot(t[0] - this.refCorners[i][0], t[1] - this.refCorners[i][1])),
-              );
-            }
+        const H = to !== from && homography(this.refCorners, to);
+        if (H) {
+          pixels.warp(H);
+          const rest = findShift([[1, 1]]);
+          if (rest[2] < shift[2]) {
+            shift = rest;
+            how = 'grid';
+            move = Math.max(
+              ...to.map((t, i) => Math.hypot(t[0] - this.refCorners[i][0], t[1] - this.refCorners[i][1])),
+            );
+          } else {
+            pixels.use(img);
           }
         }
       }
-      img = source;
       const [dx, dy] = shift;
 
       // Brightness: median of log(new / old) in every cell of a coarse grid, then smoothed with the median of
       // the 5x5 neighboring cells. Medians ignore the pieces that have moved.
-      const GRID = 12;
-      const cell = Math.ceil(Math.max(w, h) / GRID);
-      const ratios = [];
-      for (let i = 0; i < roi.length; i += 3) {
-        const p = roi[i];
-        const x = (p % w) + dx;
-        const y = ((p / w) | 0) + dy;
-        if (x < 0 || y < 0 || x >= w || y >= h) {
-          continue;
-        }
-        const q = (y * w + x) * 3;
-        const u = base[p * 3] + base[p * 3 + 1] + base[p * 3 + 2];
-        const v = img[q] + img[q + 1] + img[q + 2];
-        // Almost black or overexposed pixels say nothing about the ratio
-        if (u > 60 && v > 10 && u < 740 && v < 750) {
-          const j = ((((p / w) | 0) / cell) | 0) * GRID + (((p % w) / cell) | 0);
-          (ratios[j] = ratios[j] || []).push(Math.log(v / u));
-        }
-      }
-      const cellGain = [];
-      for (let j = 0; j < GRID * GRID; j++) {
-        cellGain[j] = ratios[j] && ratios[j].length > 25 ? median(ratios[j]) : NaN;
-      }
+      // The logarithm does not change the order, so the one of the median is enough.
+      const { cells, casts } = pixels.light(dx, dy);
+      const cellGain = Array.from(cells, Math.log);
       const totalGain = median(cellGain.filter((v) => !isNaN(v))) || 0;
       const gains = [];
       for (let j = 0; j < GRID * GRID; j++) {
@@ -1034,55 +1342,26 @@
         }
         gains[j] = near.length > 4 ? median(near) : totalGain;
       }
-
       // Color cast (white balance of the camera): one factor per channel, relative to the brightness
-      const casts = [[], [], []];
-      for (let i = 0; i < roi.length; i += 9) {
-        const p = roi[i];
-        const x = (p % w) + dx;
-        const y = ((p / w) | 0) + dy;
-        if (x < 0 || y < 0 || x >= w || y >= h) {
-          continue;
-        }
-        const q = (y * w + x) * 3;
-        const u = base[p * 3] + base[p * 3 + 1] + base[p * 3 + 2];
-        const v = img[q] + img[q + 1] + img[q + 2];
-        if (u > 120 && v > 60 && u < 700 && v < 720) {
-          for (let c = 0; c < 3; c++) {
-            casts[c].push(Math.log((((img[q + c] + 1) / v) * u) / (base[p * 3 + c] + 1)));
-          }
-        }
-      }
-      const wb = casts.map((a) =>
-        a.length > 200 ? Math.exp(-Math.max(-0.35, Math.min(0.35, median(a)))) : 1,
+      const wb = Array.from(casts, (v) =>
+        isNaN(v) ? 1 : Math.exp(-Math.max(-0.35, Math.min(0.35, Math.log(v)))),
       );
 
-      // Apply shift, brightness (interpolated between the cells) and color factors
-      const out = new Uint8ClampedArray(img.length);
-      for (let i = 0; i < roi.length; i++) {
-        const p = roi[i];
-        const px = p % w;
-        const py = (p / w) | 0;
-        const x = Math.min(w - 1, Math.max(0, px + dx));
-        const y = Math.min(h - 1, Math.max(0, py + dy));
-        const q = (y * w + x) * 3;
-        const fx = Math.max(0, Math.min(GRID - 1.001, px / cell - 0.5));
-        const fy = Math.max(0, Math.min(GRID - 1.001, py / cell - 0.5));
-        const ix = fx | 0;
-        const iy = fy | 0;
-        const ax = fx - ix;
-        const ay = fy - iy;
-        const j = iy * GRID + ix;
-        const gain = Math.exp(
-          -(
-            (gains[j] * (1 - ax) + gains[j + 1] * ax) * (1 - ay) +
-            (gains[j + GRID] * (1 - ax) + gains[j + GRID + 1] * ax) * ay
-          ),
-        );
-        out[p * 3] = img[q] * gain * wb[0];
-        out[p * 3 + 1] = img[q + 1] * gain * wb[1];
-        out[p * 3 + 2] = img[q + 2] * gain * wb[2];
+      // Apply shift, brightness (interpolated between the centers of the cells) and color factors.
+      // position: index of the cell before and distance to it
+      const position = (v) => {
+        const f = Math.max(0, Math.min(GRID - 1.001, v / cell - 0.5));
+        return [f | 0, f - (f | 0)];
+      };
+      const across = new Float64Array(GRID * w); // for every row of cells and every x
+      for (let x = 0; x < w; x++) {
+        const [i, a] = position(x);
+        for (let j = 0; j < GRID; j++) {
+          across[j * w + x] = gains[j * GRID + i] * (1 - a) + gains[j * GRID + i + 1] * a;
+        }
       }
+      const rows = Array.from({ length: h }, (_, y) => position(y));
+      const out = pixels.apply(dx, dy, across, rows, wb);
       out.shift = [dx, dy];
       out.info = {
         how,
@@ -1094,38 +1373,39 @@
       return out;
     }
 
-    /* Local change of light per pixel: ratio of the average brightness, new to old, in a window of about one
-       square. A shadow makes a whole area darker but keeps its pattern, a moved piece does not. */
+    /* Compares two aligned images. Returns for every pixel
+         light   local change of light: ratio of the average brightness, new to old, in a window of about one
+                 square. A shadow makes a whole area darker but keeps its pattern, a moved piece does not.
+         change  sum of the differences of red, green and blue, 0..765. A change that can be explained by
+                 light or shadow counts only 12. */
     shade(old, img) {
       const { w, h } = this;
       const g = this.g;
-      const W = w + 1;
-      // Summed-area tables: the sum over any rectangle costs four accesses
-      const sumOld = new Float64Array(W * (h + 1));
-      const sumNew = new Float64Array(W * (h + 1));
-      const brightOld = new Float32Array(w * h);
-      const brightNew = new Float32Array(w * h);
-      for (const p of g.roi) {
-        brightOld[p] = old[p * 3] + old[p * 3 + 1] + old[p * 3 + 2] + 6;
-        brightNew[p] = img[p * 3] + img[p * 3 + 1] + img[p * 3 + 2] + 6;
-      }
-      for (let y = 0; y < h; y++) {
-        let rowOld = 0;
-        let rowNew = 0;
-        for (let x = 0; x < w; x++) {
-          rowOld += brightOld[y * w + x];
-          rowNew += brightNew[y * w + x];
-          const i = (y + 1) * W + x + 1;
-          sumOld[i] = sumOld[i - W] + rowOld;
-          sumNew[i] = sumNew[i - W] + rowNew;
-        }
-      }
+      const roi = g.roi;
       // Half the window size: 0.42 squares, measured in the middle of the board
       const a = g.P(3.5, 4, 0);
       const b = g.P(4.5, 4, 0);
       const R = Math.max(4, Math.round(Math.hypot(a[0] - b[0], a[1] - b[1]) * 0.42));
+      const W = w + 1;
+      const bright = (image, p) => image[p * 3] + image[p * 3 + 1] + image[p * 3 + 2] + 6;
+      // Summed-area tables: the sum over any rectangle costs four accesses
+      const sumOld = new Int32Array(W * (h + 1));
+      const sumNew = new Int32Array(W * (h + 1));
+      for (let y = 0, i = W + 1, p = 0; y < h; y++, i++) {
+        let rowOld = 0;
+        let rowNew = 0;
+        for (let x = 0; x < w; x++, i++, p++) {
+          if (g.at[p] >= 0) {
+            rowOld += bright(old, p);
+            rowNew += bright(img, p);
+          }
+          sumOld[i] = sumOld[i - W] + rowOld;
+          sumNew[i] = sumNew[i - W] + rowNew;
+        }
+      }
       const light = new Float32Array(w * h);
-      for (const p of g.roi) {
+      const change = new Uint16Array(w * h);
+      for (const p of roi) {
         const x = p % w;
         const y = (p / w) | 0;
         const x0 = Math.max(0, x - R);
@@ -1135,15 +1415,7 @@
         const before = sumOld[bottom + x1] - sumOld[top + x1] - sumOld[bottom + x0] + sumOld[top + x0];
         const after = sumNew[bottom + x1] - sumNew[top + x1] - sumNew[bottom + x0] + sumNew[top + x0];
         light[p] = before > 0 ? Math.max(0.6, Math.min(1.6, after / before)) : 1;
-      }
-      return light;
-    }
 
-    /* Change of every pixel (sum over RGB, 0..765). A change that can be explained by light or shadow counts
-       only 12. light: result of shade() */
-    delta(old, img, light) {
-      const change = new Uint16Array(this.w * this.h);
-      for (const p of this.g.roi) {
         const q = p * 3;
         const f = light[p];
         change[p] = Math.min(
@@ -1154,7 +1426,7 @@
             Math.abs(img[q + 2] - old[q + 2] * f),
         );
       }
-      return change;
+      return { light, change };
     }
 
     /* Size of the area that has clearly changed between two aligned images, in pawn areas */
@@ -1174,9 +1446,10 @@
     }
 
     /* A connected change that is larger than two kings is a hand or an arm in the image.
-       change: result of delta(). Returns null or
-         mask   1 for every pixel that is covered
-         share  covered part of the visible area, 0..1 */
+       change: `change` from shade(). Returns null or
+         mask     1 for every pixel that is covered
+         covered  positions in g.roi of these pixels
+         share    covered part of the visible area, 0..1 */
     hidden(change) {
       const { w, h } = this;
       const roi = this.g.roi;
@@ -1249,7 +1522,16 @@
           }
         }
       }
-      return covered ? { mask, share: (covered * BLOCK * BLOCK) / roi.length } : null;
+      if (!covered) {
+        return null;
+      }
+      const positions = [];
+      for (let i = 0; i < roi.length; i++) {
+        if (mask[roi[i]]) {
+          positions.push(i);
+        }
+      }
+      return { mask, covered: positions, share: (covered * BLOCK * BLOCK) / roi.length };
     }
 
     /* Evaluates the image after a move.
@@ -1274,7 +1556,6 @@
     decode(k, check, expect) {
       const g = this.g;
       const roi = g.roi;
-      const n = roi.length;
       const since = this.since;
       const prev = this.steps[k - 1];
       const cur = this.steps[k];
@@ -1283,14 +1564,13 @@
       const known = this.forced[k];
 
       // If a step is evaluated again, forget the background that was learned in it or later
-      for (let p = 0; p < since.length; p++) {
+      for (const p of roi) {
         if (since[p] !== UNKNOWN && since[p] >= k) {
           since[p] = UNKNOWN;
         }
       }
 
-      const light = this.shade(old, img);
-      const change = this.delta(old, img, light);
+      const { light, change } = this.shade(old, img);
       const noise = estimateNoise(old, img, light, roi);
       cur.noise = +noise.toFixed(0);
       const evidence = this.evidence(k, old, img, light, noise);
@@ -1298,29 +1578,27 @@
       // Covered pixels say nothing. They keep their old color for the comparison with the next image.
       const hand = this.hidden(change);
       cur.hidden = hand && hand.share;
-      if (hand) {
-        const { ground, white, black } = evidence;
-        for (let i = 0; i < n; i++) {
-          const p = roi[i];
-          if (hand.mask[p]) {
-            ground[i] = 0;
-            white[i] = 0;
-            black[i] = 0;
-            img[p * 3] = old[p * 3];
-            img[p * 3 + 1] = old[p * 3 + 1];
-            img[p * 3 + 2] = old[p * 3 + 2];
-          }
-        }
+      const covered = hand ? hand.covered : [];
+      for (const i of covered) {
+        const p = roi[i];
+        evidence.ground[i] = 0;
+        evidence.white[i] = 0;
+        evidence.black[i] = 0;
+        img[p * 3] = old[p * 3];
+        img[p * 3 + 1] = old[p * 3 + 1];
+        img[p * 3 + 2] = old[p * 3 + 2];
       }
 
       // First stage: all legal moves of all open positions
       const candidates = [];
-      for (const hyp of prev.beam) {
-        const chess = new ChessLib(hyp.fen);
+      prev.beam.forEach((hyp, i) => {
         hyp.board = hyp.board || boardOf(hyp.fen);
         // What each pixel showed when it was last visible
-        hyp.labels = hyp.visible || this.render(g, hyp.board, hyp.placements);
-        for (const m of chess.moves({ verbose: true })) {
+        this.labelPool[i] = hyp.labels = this.render(g, hyp.board, hyp.placements, this.labelPool[i]);
+        if (hyp.outdated) {
+          hyp.outdated.forEach((position, j) => (hyp.labels[roi[position]] = hyp.outdatedLabels[j]));
+        }
+        for (const m of this.movesOf(hyp)) {
           if (known && m.san !== known) {
             continue;
           }
@@ -1328,7 +1606,7 @@
           c.score = this.quick(c, evidence);
           candidates.push(c);
         }
-      }
+      });
 
       // Second stage: compare placement and look of the moved piece for the best candidates. The same move in
       // another hypothesis gets the same improvement without computing it again.
@@ -1391,20 +1669,15 @@
       cur.beam = list.slice(0, hand ? BEAM_MAX : BEAM);
       for (const hyp of cur.beam) {
         if (hand) {
-          hyp.visible = this.render(g, hyp.board, hyp.placements);
-          hyp.outdated = [];
-          for (let i = 0; i < n; i++) {
-            const p = roi[i];
-            if (hand.mask[p] && hyp.visible[p] !== hyp.before.labels[p]) {
-              hyp.visible[p] = hyp.before.labels[p];
-              hyp.outdated.push(i);
-            }
-          }
+          const labels = this.render(g, hyp.board, hyp.placements, this.scratchLabels);
+          const before = hyp.before.labels;
+          hyp.outdated = covered.filter((i) => labels[roi[i]] !== before[roi[i]]);
+          hyp.outdatedLabels = Uint8Array.from(hyp.outdated, (i) => before[roi[i]]);
         }
         hyp.before = null;
       }
       for (const hyp of prev.beam) {
-        hyp.labels = null; // not needed any more, saves memory
+        hyp.labels = null; // the arrays are used again for the next step
       }
       if (!cur.beam.length) {
         // No legal move possible: continue with the old positions and mark the step
@@ -1412,6 +1685,18 @@
         cur.dead = true;
       }
       this.learnBackground(k, img, hand);
+    }
+
+    /* Legal moves of a hypothesis. They are needed again for odd() and if the step is evaluated again. */
+    movesOf(hyp) {
+      const cache = this.moves;
+      if (!cache.has(hyp.fen)) {
+        if (cache.size >= 2 * BEAM_MAX) {
+          cache.clear();
+        }
+        cache.set(hyp.fen, legalMoves(hyp.fen));
+      }
+      return cache.get(hyp.fen);
     }
 
     /* Evidence per pixel for step k, as arrays in the order of g.roi.
@@ -1430,95 +1715,92 @@
       // Variances and the matching constant terms of the normal distributions:
       // noise and outliers, known background, pieces, color class of a square
       const noiseLog = 1.5 * Math.log(noise);
+      const noiseTable = differenceTable(noise);
       const wide = Math.max(120, noise);
       const wideLog = 1.5 * Math.log(wide) + WIDE;
+      const wideTable = differenceTable(wide);
       const bgVar = Math.max(60, noise * 1.6);
       const bgLog = 1.5 * Math.log(bgVar);
+      const bgTable = differenceTable(bgVar);
       const logSum = (v) => 0.5 * (Math.log(v[0]) + Math.log(v[1]) + Math.log(v[2]));
-      const pieceVar = S.map((s) => s.v.map((v) => v + 80));
-      const pieceLog = pieceVar.map(logSum);
-      const squareVar = S.map((s) => s.v.map((v) => v * 1.3 + 80));
-      const squareLog = squareVar.map(logSum);
+      const tableFor = (k, widen) => {
+        const variance = S[k].v.map((v) => v * widen + 80);
+        return { table: distanceTable(S[k].m, variance), log: logSum(variance) };
+      };
+      const [lightSquare, darkSquare] = [tableFor(1, 1.3), tableFor(2, 1.3)];
+      const { table: whiteTable, log: whiteLog } = tableFor(3, 1);
+      const { table: blackTable, log: blackLog } = tableFor(4, 1);
+      // Evidence for something with the log-likelihood l. contrast: how clearly should the change be visible,
+      // i.e. how far was the old color from the expected one? If a dark piece moves to a dark square, a
+      // missing change must hardly count against the move.
+      const limited = (l, same, contrast) =>
+        Math.max(-Math.min(MAX_EVIDENCE, NEG + contrast), Math.min(MAX_EVIDENCE, l - same));
 
       for (let i = 0; i < n; i++) {
         const pixel = roi[i];
         const p = pixel * 3;
-        const f = light[pixel];
+        const red = img[p];
+        const green = img[p + 1];
+        const blue = img[p + 2];
+        const oldRed = old[p];
+        const oldGreen = old[p + 1];
+        const oldBlue = old[p + 2];
 
         // "Unchanged" is the best of three explanations: noise, an outlier, or a shadow (a large area gets
         // darker or brighter but keeps its pattern)
-        let same = 0;
-        let outlier = 0;
-        let shadow = -SH;
-        for (let c = 0; c < 3; c++) {
-          const d = img[p + c] - old[p + c];
-          same -= (d * d) / (2 * noise);
-          outlier -= (d * d) / (2 * wide);
-          const e = img[p + c] - old[p + c] * f;
-          shadow -= (e * e) / (2 * noise);
-        }
-        same -= noiseLog;
-        outlier -= wideLog;
-        if (outlier > same) {
-          same = outlier;
-        }
-        shadow -= noiseLog;
-        if (shadow > same) {
-          same = shadow;
+        const r = red - oldRed + 255;
+        const g1 = green - oldGreen + 255;
+        const b = blue - oldBlue + 255;
+        const noiseFit = 0 - noiseTable[r] - noiseTable[g1] - noiseTable[b];
+        let same = Math.max(noiseFit - noiseLog, 0 - wideTable[r] - wideTable[g1] - wideTable[b] - wideLog);
+        if (noiseFit < -SH) {
+          // Otherwise a shadow cannot be the better explanation
+          const f = light[pixel];
+          let shadow = -SH;
+          for (let c = 0; c < 3; c++) {
+            const e = img[p + c] - old[p + c] * f;
+            shadow -= (e * e) / (2 * noise);
+          }
+          same = Math.max(same, shadow - noiseLog);
         }
         unchanged[i] = same;
 
-        // contrast: how clearly should the change be visible, i.e. how far was the old color from the
-        // expected one? If a dark piece moves to a dark square, a missing change must hardly count
-        // against the move.
-        for (let m = 3; m <= 4; m++) {
-          const mean = S[m].m;
-          const variance = pieceVar[m];
-          let l = 0;
-          let contrast = 0;
-          for (let c = 0; c < 3; c++) {
-            const d = img[p + c] - mean[c];
-            const o = old[p + c] - mean[c];
-            const v = variance[c];
-            l -= (d * d) / (2 * v);
-            contrast += (o * o) / (2 * v);
-          }
-          l -= pieceLog[m];
-          l = Math.max(l, GENERIC);
-          (m === 3 ? white : black)[i] = Math.max(
-            -Math.min(MAX_EVIDENCE, NEG + contrast),
-            Math.min(MAX_EVIDENCE, l - same),
-          );
-        }
+        white[i] = limited(
+          Math.max(
+            0 - whiteTable[red] - whiteTable[256 + green] - whiteTable[512 + blue] - whiteLog,
+            GENERIC,
+          ),
+          same,
+          whiteTable[oldRed] + whiteTable[256 + oldGreen] + whiteTable[512 + oldBlue],
+        );
+        black[i] = limited(
+          Math.max(
+            0 - blackTable[red] - blackTable[256 + green] - blackTable[512 + blue] - blackLog,
+            GENERIC,
+          ),
+          same,
+          blackTable[oldRed] + blackTable[256 + oldGreen] + blackTable[512 + oldBlue],
+        );
 
-        let l = 0;
-        let contrast = 0;
         const square = g.ground[pixel];
         if (since[pixel] < k) {
           // The empty board has already been seen here
-          for (let c = 0; c < 3; c++) {
-            const d = img[p + c] - bg[p + c];
-            const o = old[p + c] - bg[p + c];
-            l -= (d * d) / (2 * bgVar);
-            contrast += (o * o) / (2 * bgVar);
-          }
-          l -= bgLog;
+          const [x, y, z] = [bg[p], bg[p + 1], bg[p + 2]];
+          ground[i] = limited(
+            0 - bgTable[red - x + 255] - bgTable[green - y + 255] - bgTable[blue - z + 255] - bgLog,
+            same,
+            bgTable[oldRed - x + 255] + bgTable[oldGreen - y + 255] + bgTable[oldBlue - z + 255],
+          );
         } else if (square) {
-          const mean = S[square].m;
-          const variance = squareVar[square];
-          for (let c = 0; c < 3; c++) {
-            const d = img[p + c] - mean[c];
-            const o = old[p + c] - mean[c];
-            const v = variance[c];
-            l -= (d * d) / (2 * v);
-            contrast += (o * o) / (2 * v);
-          }
-          l -= squareLog[square];
-          l = Math.max(l, GENERIC);
+          const { table, log } = square === 1 ? lightSquare : darkSquare;
+          ground[i] = limited(
+            Math.max(0 - table[red] - table[256 + green] - table[512 + blue] - log, GENERIC),
+            same,
+            table[oldRed] + table[256 + oldGreen] + table[512 + oldBlue],
+          );
         } else {
-          l = same; // outside the board and never seen: no evidence
+          ground[i] = 0; // outside the board and never seen: no evidence
         }
-        ground[i] = Math.max(-Math.min(MAX_EVIDENCE, NEG + contrast), Math.min(MAX_EVIDENCE, l - same));
       }
       return { unchanged, ground, white, black };
     }
@@ -1528,26 +1810,22 @@
     compareWhole(list, k, img) {
       const { g, S, bg, since } = this;
       const roi = g.roi;
-      const n = roi.length;
-      // Per pixel and kind of content (0 board, 1 white piece, 2 black piece): log-likelihood relative to
-      // the best of the three, at least -3
-      const fits = [0, 1, 2].map(() => new Float32Array(n));
-      const content = (label) => (label ? (label & 128 ? 1 : 2) : 0);
-      for (let i = 0; i < n; i++) {
+      const [lightTable, darkTable] = [classTable(S[1], 1.3), classTable(S[2], 1.3)];
+      const [whiteTable, blackTable] = [classTable(S[3], 1), classTable(S[4], 1)];
+      const halfLog = 0.5 * Math.log(200);
+      // Per pixel and kind of content (0 board, 1 white piece, 2 black piece): log-likelihood relative to the
+      // best of the three, at least -3. Only computed where it is needed.
+      const fits = new Float32Array(3 * roi.length);
+      const known = new Uint8Array(roi.length);
+      const computeFits = (i) => {
+        known[i] = 1;
         const pixel = roi[i];
         const p = pixel * 3;
-        const square = g.ground[pixel];
-        const classFit = (m, widen) => {
-          let l = 0;
-          for (let c = 0; c < 3; c++) {
-            const d = img[p + c] - S[m].m[c];
-            const v = S[m].v[c] * widen + 80;
-            l -= (d * d) / (2 * v) + 0.5 * Math.log(v);
-          }
-          return l;
-        };
-        const white = classFit(3, 1);
-        const black = classFit(4, 1);
+        const red = img[p];
+        const green = 256 + img[p + 1];
+        const blue = 512 + img[p + 2];
+        const white = 0 - whiteTable[red] - whiteTable[green] - whiteTable[blue];
+        const black = 0 - blackTable[red] - blackTable[green] - blackTable[blue];
         let board;
         if (since[pixel] < k) {
           // Known background, may be in the shadow of a piece
@@ -1557,28 +1835,42 @@
           const f = Math.max(0.68, Math.min(1.45, b / a));
           for (let c = 0; c < 3; c++) {
             const d = img[p + c] - bg[p + c] * f;
-            board -= (d * d) / 400 + 0.5 * Math.log(200);
+            board -= (d * d) / 400 + halfLog;
           }
+        } else if (g.ground[pixel]) {
+          const table = g.ground[pixel] === 1 ? lightTable : darkTable;
+          board = 0 - table[red] - table[green] - table[blue];
         } else {
-          board = square ? classFit(square, 1.3) : (white + black) / 2;
+          board = (white + black) / 2;
         }
         const best = Math.max(white, black, board);
-        fits[0][i] = Math.max(-3, board - best);
-        fits[1][i] = Math.max(-3, white - best);
-        fits[2][i] = Math.max(-3, black - best);
-      }
+        fits[3 * i] = Math.max(-3, board - best);
+        fits[3 * i + 1] = Math.max(-3, white - best);
+        fits[3 * i + 2] = Math.max(-3, black - best);
+      };
+      const content = (label) => (label ? (label & 128 ? 1 : 2) : 0);
       // Only differences to the first position matter
       const first = this.render(g, list[0].board, list[0].placements);
       list.forEach((hyp, j) => {
         let sum = 0;
         if (j) {
+          const { list: positions, count } = this.touched({
+            hyp: list[0],
+            board: hyp.board,
+            placements: hyp.placements,
+          });
+          // Always add up in the same order: then equal positions get exactly equal scores
+          const sorted = positions.subarray(0, count).sort();
           const labels = this.render(g, hyp.board, hyp.placements, this.scratchLabels);
-          for (let i = 0; i < n; i++) {
-            const p = roi[i];
-            const a = content(labels[p]);
-            const b = content(first[p]);
+          for (let l = 0; l < count; l++) {
+            const i = sorted[l];
+            const a = content(labels[roi[i]]);
+            const b = content(first[roi[i]]);
             if (a !== b) {
-              sum += fits[a][i] - fits[b][i];
+              if (!known[i]) {
+                computeFits(i);
+              }
+              sum += fits[3 * i + a] - fits[3 * i + b];
             }
           }
         }
@@ -1593,7 +1885,7 @@
       const { g, bg, since } = this;
       const roi = g.roi;
       const top = this.steps[k].beam[0];
-      const labels = this.render(g, boardOf(top.fen), top.placements);
+      const labels = this.render(g, boardOf(top.fen), top.placements, this.scratchLabels);
       for (let i = 0; i < roi.length; i++) {
         const p = roi[i];
         if (labels[p] || since[p] < k || (hand && hand.mask[p])) {
@@ -1629,28 +1921,63 @@
       return { hyp, move: m, board, placements, parts };
     }
 
-    /* Pixels that can change because of the candidate c, as positions in g.roi.
-       allPlacements: include every placement of the moved pieces on their new squares */
-    touched(c, allPlacements) {
-      const g = this.g;
-      const hyp = c.hyp;
-      const id = ++this.stampId;
-      const out = [];
-      if (hyp.visible) {
-        // Part of the labels is older than the hypothesis
-        for (const i of hyp.outdated) {
-          this.stamp[g.roi[i]] = id;
-          out.push(i);
+    /* Label images for the position of a hypothesis: the nearest piece at every pixel, the one behind it and
+       the third one. With them a move can be tried without painting the whole position again. */
+    layersOf(hyp) {
+      const { g, layers } = this;
+      if (layers.hyp !== hyp) {
+        layers.hyp = hyp;
+        const [first, second, third] = layers.images;
+        layers.images.forEach((image) => image.fill(0));
+        for (const s of g.order) {
+          const piece = hyp.board[s];
+          if (!piece) {
+            continue;
+          }
+          const label = labelOf(piece, s);
+          const mask = g.mask(KIND[piece], s, hyp.placements[s]);
+          for (let i = 0; i < mask.length; i++) {
+            const p = mask[i];
+            third[p] = second[p];
+            second[p] = first[p];
+            first[p] = label;
+          }
         }
       }
-      const add = (mask) => {
+      return layers.images;
+    }
+
+    /* What can change in the image because of the candidate c. Returns
+         list, count  pixels, as positions in g.roi. Only the first `count` entries are used, and only valid
+                      until the next call
+         rest         labels of the pieces that do not move, per pixel, also only valid until the next call
+         placed       the squares of the pieces that are new there
+       allPlacements: include every placement of the moved pieces on their new squares */
+    touched(c, allPlacements) {
+      const { g, stamp, touchedList: list, restLabels: rest } = this;
+      const { roi, at } = g;
+      const hyp = c.hyp;
+      const id = ++this.stampId;
+      const placed = [];
+      // Labels of the pieces that leave their square: at most two, when taking or castling
+      const gone = [0, 0];
+      let goneCount = 0;
+      let count = 0;
+      if (hyp.outdated) {
+        // Part of the labels is older than the hypothesis
+        for (const i of hyp.outdated) {
+          stamp[roi[i]] = id;
+          list[count++] = i;
+        }
+      }
+      const add = (piece, square, placement) => {
+        const mask = g.mask(KIND[piece], square, placement);
         for (let i = 0; i < mask.length; i++) {
           const p = mask[i];
-          if (this.stamp[p] !== id) {
-            this.stamp[p] = id;
-            const k = g.at[p];
-            if (k >= 0) {
-              out.push(k);
+          if (stamp[p] !== id) {
+            stamp[p] = id;
+            if (at[p] >= 0) {
+              list[count++] = at[p];
             }
           }
         }
@@ -1662,22 +1989,67 @@
           continue;
         }
         if (a) {
-          add(g.mask(a.toLowerCase(), s, hyp.placements[s]));
+          gone[goneCount++] = labelOf(a, s);
+          add(a, s, hyp.placements[s]);
         }
         if (b) {
-          add(g.mask(b.toLowerCase(), s, c.placements[s]));
+          placed.push(s);
+          add(b, s, c.placements[s]);
         }
       }
       if (allPlacements) {
         for (const [, to] of c.parts) {
-          if (c.board[to]) {
+          const piece = c.board[to];
+          if (piece) {
             for (let o = 0; o < OFF.length; o++) {
-              add(g.mask(c.board[to].toLowerCase(), to, o));
+              add(piece, to, o);
+            }
+            if (!placed.includes(to)) {
+              // An illegal move to a square where the same piece already stood
+              gone[goneCount++] = labelOf(piece, to);
+              placed.push(to);
             }
           }
         }
       }
-      return out;
+      const [first, second, third] = this.layersOf(hyp);
+      const [gone1, gone2] = gone;
+      for (let j = 0; j < count; j++) {
+        const p = roi[list[j]];
+        let label = first[p];
+        if (label && (label === gone1 || label === gone2)) {
+          label = second[p];
+          if (label && (label === gone1 || label === gone2)) {
+            label = third[p];
+          }
+        }
+        rest[p] = label;
+      }
+      return { list, count, rest, placed };
+    }
+
+    /* Label image after a move, only right for the pixels of `touched` (from touched()) and only valid until
+       the next call: puts the placed pieces in front of or behind the others */
+    renderTouched({ list, count, rest, placed }, board, placements) {
+      const { g, scratchLabels: labels } = this;
+      const roi = g.roi;
+      for (let j = 0; j < count; j++) {
+        const p = roi[list[j]];
+        labels[p] = rest[p];
+      }
+      for (const s of placed) {
+        const label = labelOf(board[s], s);
+        const mask = g.mask(KIND[board[s]], s, placements[s]);
+        const depth = g.depth[s];
+        for (let i = 0; i < mask.length; i++) {
+          const p = mask[i];
+          const other = labels[p];
+          if (!other || g.depth[(other & 127) - 1] < depth) {
+            labels[p] = label;
+          }
+        }
+      }
+      return labels;
     }
 
     /* Fast score of a candidate: sum of the evidence at all pixels whose label changes, in pawn areas */
@@ -1685,9 +2057,9 @@
       const { ground, white, black } = evidence;
       const roi = this.g.roi;
       const before = c.hyp.labels;
-      const list = this.touched(c);
-      const count = list.length;
-      const after = this.render(this.g, c.board, c.placements, this.scratchLabels);
+      const touched = this.touched(c);
+      const { list, count } = touched;
+      const after = this.renderTouched(touched, c.board, c.placements);
       let sum = 0;
       for (let j = 0; j < count; j++) {
         const i = list[j];
@@ -1712,6 +2084,7 @@
       const before = c.hyp.labels;
       const VARIANCE = 300; // of the color difference between the same spot of a piece on two squares
       const LOG = 1.5 * Math.log(VARIANCE);
+      const table = differenceTable(VARIANCE);
 
       // Mapping between the piece on its old square (source) and on the new one (target)
       const pieceMapping = (kind, from, fromPlacement, to, toPlacement, label) => {
@@ -1728,19 +2101,25 @@
         return { source, target, det, label };
       };
 
-      const list = this.touched(c, true);
-      const count = list.length;
+      const touched = this.touched(c, true);
+      const { list, count } = touched;
       const scoreFor = (placements) => {
-        const after = this.render(g, c.board, placements, this.scratchLabels);
+        const after = this.renderTouched(touched, c.board, placements);
         const mappings = {}; // by square + 1, like the labels
         for (const [from, to] of c.parts) {
           const piece = c.hyp.board[from];
-          const kind = piece && piece.toLowerCase();
-          if (!kind || c.board[to] !== piece) {
+          if (!piece || c.board[to] !== piece) {
             continue; // a promoted piece looks different
           }
-          const label = (from + 1) | (piece !== kind ? 128 : 0);
-          mappings[to + 1] = pieceMapping(kind, from, c.hyp.placements[from], to, placements[to], label);
+          const placement = c.hyp.placements[from];
+          mappings[to + 1] = pieceMapping(
+            KIND[piece],
+            from,
+            placement,
+            to,
+            placements[to],
+            labelOf(piece, from),
+          );
         }
         let sum = 0;
         for (let j = 0; j < count; j++) {
@@ -1769,10 +2148,9 @@
               let look = -LOG;
               let contrast = 0;
               for (let k = 0; k < 3; k++) {
-                const d = img[p * 3 + k] - old[from * 3 + k];
-                const o = old[p * 3 + k] - old[from * 3 + k];
-                look -= (d * d) / (2 * VARIANCE);
-                contrast += (o * o) / (2 * VARIANCE);
+                const same = old[from * 3 + k] - 255;
+                look -= table[img[p * 3 + k] - same];
+                contrast += table[old[p * 3 + k] - same];
               }
               look = Math.max(
                 -Math.min(MAX_EVIDENCE, NEG + contrast),
@@ -1805,7 +2183,7 @@
 
     /* Checks whether an illegal move, or no move at all, explains the change much better than any legal move.
        hyp: most likely position before the move, legal: score of the best legal move or null,
-       change: result of delta()
+       change: `change` from shade()
        Returns
          kind   'illegal', 'none' (no piece was moved) or null (nothing unusual)
          best   score of the best legal move, -9 if there is none
@@ -1850,7 +2228,7 @@
       }
 
       const chess = new ChessLib(hyp.fen);
-      const legalMoves = new Set(chess.moves({ verbose: true }).map((m) => m.from + m.to));
+      const allowed = new Set(this.movesOf(hyp).map((m) => m.from + m.to));
       const white = chess.turn() === 'w';
 
       // Which pieces seem to have left their square? Up to four of them, combined with up to nine squares
@@ -1874,7 +2252,7 @@
       const list = [];
       for (const [goneScore, from] of gone.slice(0, 4)) {
         for (const to of targets) {
-          if (to !== from && !legalMoves.has(squareName(from) + squareName(to))) {
+          if (to !== from && !allowed.has(squareName(from) + squareName(to))) {
             const board = before.slice();
             const placements = hyp.placements.slice();
             board[to] = board[from];
@@ -1886,7 +2264,7 @@
           }
         }
       }
-      for (const parts of this.forbiddenCastling(before, legalMoves)) {
+      for (const parts of this.forbiddenCastling(before, allowed)) {
         const [[from, to]] = parts;
         const cleared = before.slice();
         const board = before.slice();
@@ -1953,7 +2331,7 @@
     /* Castling moves two pieces at once, so it has to be examined as a whole: a legal move of the king by one
        square explains a part of it and would win otherwise. Returns the parts [king, rook] of every castling
        that is possible on the board but not allowed, each as [from, to]. */
-    forbiddenCastling(board, legalMoves) {
+    forbiddenCastling(board, allowed) {
       const found = [];
       for (const king of [4, 60]) {
         for (const [rook, side] of [
@@ -1965,7 +2343,7 @@
             board[king] === (king === 4 ? 'K' : 'k') &&
             board[rook] === (king === 4 ? 'R' : 'r') &&
             between.every((piece) => !piece) &&
-            !legalMoves.has(squareName(king) + squareName(king + 2 * side))
+            !allowed.has(squareName(king) + squareName(king + 2 * side))
           ) {
             found.push([
               [king, king + 2 * side],
@@ -2068,9 +2446,9 @@
     findMove(k, { san, from, to }) {
       const kind = (text) => text[0] + (text.match(/=./) || ''); // piece and promotion
       for (const hyp of this.steps[k - 1].beam) {
-        const move = new ChessLib(hyp.fen)
-          .moves({ verbose: true })
-          .find((m) => m.from === from && m.to === to && kind(m.san) === kind(san));
+        const move = this.movesOf(hyp).find(
+          (m) => m.from === from && m.to === to && kind(m.san) === kind(san),
+        );
         if (move) {
           return move.san;
         }
@@ -2153,6 +2531,8 @@
     }
   }
 
+  Vision.kernels = Kernels; // null switches them off
+  Vision.Aligner = Aligner;
   Vision.sortCorners = sortCorners;
   Vision.solve = solve;
   Vision.boardOf = boardOf;

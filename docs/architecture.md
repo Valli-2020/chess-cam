@@ -38,6 +38,7 @@ The camera has to run inside the app because browsers only allow camera access o
 | `app/www/index.html`, `clock.js`, `clock.css` | Chess clock, settings, pairing by code, illegal move dialog |
 | `app/www/vision.js` | Move recognition, see [detection.md](detection.md) |
 | `app/www/find.js` | Finds the board and snaps corners to it, extends `Vision` |
+| `app/www/kernels.js`, `kernels.wasm.js` | The slowest loops of `vision.js` and `find.js` as WebAssembly, built from `app/wasm/kernels.c` |
 | `app/www/vision-worker.js` | Runs `vision.js` in the background, keeps one section per camera position |
 | `app/www/frame-worker.js` | Prepares the camera images in the background, for the recognition and for the live view |
 | `app/www/review.js`, `review.css` | Game view, list of past games, move ratings, PGN; used on both devices |
