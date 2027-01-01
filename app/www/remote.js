@@ -48,6 +48,7 @@ function Remote(opts) {
   let corners = null; // corners shown here, may be ahead of the camera phone while dragging
   let dragIndex = null; // corner being dragged
   let loopId = 0; // increased to stop the running frame loop
+  let viewTimer = 0; // tells the camera phone regularly that somebody is watching
   let frameSeq = 0; // number of the latest image, so the server only sends newer ones
   let lastViewChange = 0; // time of the last zoom or pan done here
 
@@ -108,6 +109,18 @@ function Remote(opts) {
 
   /* ---------- Drawing ---------- */
 
+  // For the lines on the board. In its plane neither the size of the image nor the focal length matters.
+  const boardPlane = new Vision(1, 1);
+  let drawRequest = 0;
+
+  /* Draws with the next refresh of the screen. Two fingers, a new image and a state message can all ask for it
+     before that. */
+  function drawSoon() {
+    if (!drawRequest) {
+      drawRequest = requestAnimationFrame(draw);
+    }
+  }
+
   /* Canvas pixels of the top left and bottom right corner of the latest camera image */
   function frameBounds() {
     const half = 0.5 / frameView.z;
@@ -118,6 +131,8 @@ function Remote(opts) {
   }
 
   function draw() {
+    cancelAnimationFrame(drawRequest);
+    drawRequest = 0;
     if (el.hidden) {
       return;
     }
@@ -143,21 +158,18 @@ function Remote(opts) {
   /* Lines between the 64 squares, in the perspective given by the four corners */
   function drawGrid(points) {
     ctx.lineWidth = 1.2 * dpr;
-    const geometry = new Vision(canvas.width, canvas.height).geometry(Vision.sortCorners(points), 0, 0.8, 1);
+    const geometry = boardPlane.geometry(Vision.sortCorners(points), 0, 0.8, 1);
     if (!geometry) {
       return;
     }
+    ctx.beginPath();
     for (let i = 0; i <= 8; i++) {
-      for (const [a, b] of [
-        [geometry.P(i, 0, 0), geometry.P(i, 8, 0)],
-        [geometry.P(0, i, 0), geometry.P(8, i, 0)],
-      ]) {
-        ctx.beginPath();
-        ctx.moveTo(...a);
-        ctx.lineTo(...b);
-        ctx.stroke();
-      }
+      ctx.moveTo(...geometry.P(i, 0, 0));
+      ctx.lineTo(...geometry.P(i, 8, 0));
+      ctx.moveTo(...geometry.P(0, i, 0));
+      ctx.lineTo(...geometry.P(8, i, 0));
     }
+    ctx.stroke();
   }
 
   function drawHandles(points) {
@@ -240,18 +252,13 @@ function Remote(opts) {
     if (localView && !pointers.size && Date.now() - lastViewChange > 900) {
       localView = null;
     }
-    draw();
+    drawSoon();
   }
 
   /* Fetches camera images until the panel is closed. The server holds each request until there is a new
-     image (or answers 204). The `view` message tells the camera phone that somebody is watching. */
+     image (or answers 204). */
   async function runFrameLoop(id) {
-    let viewSentAt = 0;
     while (id === loopId && !el.hidden) {
-      if (Date.now() - viewSentAt > 1500) {
-        viewSentAt = Date.now();
-        opts.send({ t: 'view' });
-      }
       try {
         const response = await fetch(
           '/api/frame?role=clock&k=' + encodeURIComponent(opts.key) + '&n=' + frameSeq,
@@ -319,7 +326,7 @@ function Remote(opts) {
         dragIndex = index;
         const p = toCanvas(corners[index]);
         gesture = { offset: [p[0] - position[0], p[1] - position[1]] };
-        draw();
+        drawSoon();
         return;
       }
     }
@@ -334,7 +341,7 @@ function Remote(opts) {
     pointers.set(e.pointerId, position);
     if (dragIndex != null) {
       corners[dragIndex] = toImage(position[0] + gesture.offset[0], position[1] + gesture.offset[1]);
-      draw();
+      drawSoon();
       return;
     }
     if (!gesture || !gesture.view) {
@@ -361,7 +368,7 @@ function Remote(opts) {
     }
     gesture.moved = true;
     sendView();
-    draw();
+    drawSoon();
     updateZoomButtons();
   });
 
@@ -377,7 +384,7 @@ function Remote(opts) {
       const anchor = toImage(position[0], position[1], view);
       localView = viewAround(view.z * Math.exp(-e.deltaY * 0.0015), view, anchor, position);
       sendView();
-      draw();
+      drawSoon();
       updateZoomButtons();
     },
     { passive: false },
@@ -390,7 +397,7 @@ function Remote(opts) {
     if (dragIndex != null) {
       dragIndex = null;
       opts.send({ t: 'corners', c: corners });
-      draw();
+      drawSoon();
     } else if (gesture && gesture.moved) {
       sendView(true);
     }
@@ -563,7 +570,7 @@ function Remote(opts) {
     message.className = 'rm-txt ' + tone;
     query('.rm-pan').inert = waiting;
     if (waiting) {
-      return draw();
+      return drawSoon();
     }
     const buttonKey = JSON.stringify(buttons);
     if (buttonKey !== shownButtons) {
@@ -582,7 +589,7 @@ function Remote(opts) {
     lensButton.hidden = !adjustable || !(cam.lenses > 1);
     lensButton.textContent = cam ? `Switch lens (${cam.lens + 1} of ${cam.lenses})` : '';
     updateZoomButtons();
-    draw();
+    drawSoon();
   }
 
   /* range: {min, max, step, val}, or null if the camera has no such setting */
@@ -620,7 +627,7 @@ function Remote(opts) {
     }
     localView = clampView({ z, cx: center[0], cy: center[1] });
     sendView(true);
-    draw();
+    drawSoon();
     updateZoomButtons();
   }
 
@@ -657,6 +664,7 @@ function Remote(opts) {
   function close() {
     el.hidden = true;
     loopId++;
+    clearInterval(viewTimer);
     if (opts.onclose) {
       opts.onclose();
     }
@@ -672,6 +680,10 @@ function Remote(opts) {
       shownButtons = '';
       resize();
       ui();
+      const watch = () => opts.send({ t: 'view' });
+      watch();
+      clearInterval(viewTimer);
+      viewTimer = setInterval(watch, 1500);
       runFrameLoop(++loopId);
     },
     close,
