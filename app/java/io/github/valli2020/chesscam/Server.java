@@ -39,6 +39,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -77,6 +78,7 @@ public class Server {
     String origin;
     String host;
     String view = "";
+    String knownTag = "";
     byte[] body;
   }
 
@@ -232,6 +234,9 @@ public class Server {
         case "x-view":
           request.view = value;
           break;
+        case "if-none-match":
+          request.knownTag = value;
+          break;
         default:
           break;
       }
@@ -287,7 +292,7 @@ public class Server {
       return;
     }
     if (!request.path.startsWith("/api/")) {
-      sendPage(request.path, out);
+      sendPage(request, out);
       return;
     }
     if (!allowed(request, connection)) {
@@ -351,8 +356,9 @@ public class Server {
     reply(out, status, TEXT, status == 200 ? key.getBytes() : EMPTY);
   }
 
-  private void sendPage(String path, OutputStream out) throws IOException {
-    String name = path.equals("/") ? "index.html" : path.substring(1);
+  /** Sends a file of the web pages, unless the browser already has exactly this one from an earlier visit. */
+  private void sendPage(Request request, OutputStream out) throws IOException {
+    String name = request.path.equals("/") ? "index.html" : request.path.substring(1);
     if (name.contains("..") || name.startsWith("/")) {
       reply(out, 404, TEXT, EMPTY);
       return;
@@ -364,7 +370,19 @@ public class Server {
       reply(out, 404, TEXT, EMPTY);
       return;
     }
-    reply(out, 200, contentType(name), page);
+    CRC32 checksum = new CRC32();
+    checksum.update(page);
+    String tag = "\"" + Long.toHexString(checksum.getValue()) + "-" + page.length + "\"";
+    boolean known = request.knownTag.equals(tag);
+    out.write(
+        ("HTTP/1.1 " + (known ? "304 Not Modified" : "200 OK") + "\r\nContent-Type: " + contentType(name)
+                + (known ? "" : "\r\nContent-Length: " + page.length) + "\r\nETag: " + tag
+                + "\r\nCache-Control: no-cache\r\n\r\n")
+            .getBytes());
+    if (!known) {
+      out.write(page);
+    }
+    out.flush();
   }
 
   // ---------- Messages ----------
