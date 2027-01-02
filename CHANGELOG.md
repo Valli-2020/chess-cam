@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.3 (2027-01-02)
 
 - Aligning the camera is much faster: the board is found and the outlines appear in a fraction of the time. The most expensive calculations are now written in C and run as WebAssembly. They give exactly the same results as before.
 - Switching lenses takes less time, and the live view is back sooner afterwards.
